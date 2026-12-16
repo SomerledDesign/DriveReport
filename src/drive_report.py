@@ -157,6 +157,88 @@ def temp_peak(d, by_id, stats):
         elif a.get("value") is not None and a["value"] + now == 100 and 0 < 100 - a["worst"] < 120: c.append((100 - a["worst"], "%02X worst" % aid))
     return max(c) if c else (None, None)
 
+TEMP_BANDS = ((None, 40, "<40"), (40, 45, "40–44"), (45, 50, "45–49"), (50, 55, "50–54"), (55, 60, "55–59"), (60, None, "≥60"))
+
+def fmt_span(u32Min):
+    """Minutes as a plain span: '45 min', '7 h 58 min', '5 d 5 h'."""
+    u32Min = int(round(u32Min))
+    if u32Min < 60: return "%d min" % u32Min
+    u32H, u32M = divmod(u32Min, 60)
+    if u32H < 48: return ("%d h %d min" % (u32H, u32M)) if u32M else "%d h" % u32H
+    u32D, u32H = divmod(u32H, 24)
+    s = "%d d" % u32D
+    if u32H: s += " %d h" % u32H
+    if u32M: s += " %d min" % u32M
+    return s
+
+def _ok_temp(v):
+    return isinstance(v, int) and not isinstance(v, bool) and -40 < v < 120
+
+def temp_history(d, stats):
+    """Temperature history block.
+    SCT temperature history is a ring buffer of recent samples (each entry = logging_interval_minutes), not a lifetime
+    record; it is turned into time per temperature band. Lifetime figures come from device statistics (temperature
+    page) and SCT status when the drive keeps them."""
+    th = {"recorded": False, "bands": [], "note": "Not recorded by this drive", "note2": ""}
+    h = d.get("ata_sct_temperature_history") or {}
+    tbl = h.get("table") if isinstance(h, dict) else None
+    if isinstance(tbl, list) and tbl:
+        u16Interval = h.get("logging_interval_minutes") or 1
+        u16Size = h.get("size") or len(tbl)
+        lstValid = [t for t in tbl if _ok_temp(t)]
+        u16Invalid = len(tbl) - len(lstValid)
+        if lstValid:
+            counts = [0] * len(TEMP_BANDS)
+            for t in lstValid:
+                for i, (lo, hi, _) in enumerate(TEMP_BANDS):
+                    if (lo is None or t >= lo) and (hi is None or t < hi): counts[i] += 1; break
+            top = max(counts) or 1
+            bands = []
+            for (lo, hi, lab), n in zip(TEMP_BANDS, counts):
+                lvl = "cool" if (hi is not None and hi <= 45) else "mild" if hi == 50 else "warm" if hi == 55 else "hot" if hi == 60 else "vhot"
+                bands.append({"label": lab, "n": n, "mins": n * u16Interval, "time": fmt_span(n * u16Interval) if n else "0",
+                              "pct": n / len(lstValid) * 100, "hpct": max(3, n / top * 100) if n else 0, "lvl": lvl})
+            iv = "%d-min" % u16Interval
+            th.update({"recorded": True, "bands": bands, "interval": u16Interval, "samples": len(lstValid), "slots": len(tbl),
+                       "window": fmt_span(u16Size * u16Interval), "covered": fmt_span(len(lstValid) * u16Interval),
+                       "lo": min(lstValid), "hi": max(lstValid), "invalid": u16Invalid,
+                       "avg": sum(lstValid) / len(lstValid)})
+            th["note"] = "SCT log · last %s" % th["window"]
+            th["note2"] = "%s samples at %s intervals%s · %d–%d °C" % (
+                fmt_int(len(lstValid)), iv, " (%d empty)" % u16Invalid if u16Invalid else "", th["lo"], th["hi"])
+    # lifetime figures
+    life = []
+    lmax = stats.get("Highest Temperature")
+    lsrc = "device statistics"
+    if not _ok_temp(lmax):
+        lmax = g(d, "ata_sct_status", "temperature", "lifetime_max")
+        lsrc = "SCT"
+    if not _ok_temp(lmax):
+        lmax = g(d, "temperature", "lifetime_max"); lsrc = "SMART"
+    lmin = stats.get("Lowest Temperature")
+    if not _ok_temp(lmin): lmin = g(d, "ata_sct_status", "temperature", "lifetime_min")
+    if not _ok_temp(lmin): lmin = g(d, "temperature", "lifetime_min")
+    if _ok_temp(lmax):
+        life.append("Lifetime %s–%d °C" % (lmin, lmax) if _ok_temp(lmin) else "Lifetime max %d °C" % lmax)
+    for k, lab in (("Average Short Term Temperature", "avg short-term"), ("Average Long Term Temperature", "avg long-term")):
+        if _ok_temp(stats.get(k)): life.append("%s %d °C" % (lab, stats[k]))
+    spec = stats.get("Specified Maximum Operating Temperature")
+    if not (isinstance(spec, int) and 40 <= spec <= 100):
+        spec = g(h, "temperature", "op_limit_max") if isinstance(h, dict) else None
+    if not (isinstance(spec, int) and 40 <= spec <= 100): spec = None
+    ovt = stats.get("Time in Over-Temperature")
+    if isinstance(ovt, int):
+        life.append("time over %s °C: %s" % (spec, fmt_span(ovt)) if (ovt and spec) else
+                    ("time over operating max: %s" % fmt_span(ovt) if ovt else "time over operating max: none"))
+    else:
+        life.append("time over operating max: not recorded")
+    ovl = g(d, "ata_sct_status", "temperature", "over_limit_count")
+    if isinstance(ovl, int): life.append("%d over-temp event%s (SCT)" % (ovl, "" if ovl == 1 else "s"))
+    if spec: life.append("rated max %d °C" % spec)
+    th["life"] = life
+    th["has_devstat_temp"] = isinstance(ovt, int)
+    return th
+
 def build(d, host, bay, mask_serial, sample):
     now = datetime.datetime.now(ZoneInfo("America/Detroit"))
     attrs = g(d, "ata_smart_attributes", "table", default=[]) or []
@@ -302,6 +384,8 @@ def build(d, host, bay, mask_serial, sample):
             ("Highest Temperature", "Highest temperature", " °C")]
     ds = [{"k": label_, "v": fmt_int(stats[k]) + unit} for k, label_, unit in pick if k in stats][:6]
 
+    th = temp_history(d, stats)
+
     # --- verdict (plain English)
     V = []
     realloc = g(by_id.get(5, {}), "raw", "value", default=0) or 0
@@ -413,7 +497,7 @@ def build(d, host, bay, mask_serial, sample):
       "many": len(rows) >= MANY_ROWS,
       "endurance": endurance, "writes_tb": tbw_used,
       "realloc": realloc, "pending": pending, "unc": unc, "reallocev": g(by_id.get(196, {}), "raw", "value", default=None),
-      "st": st, "err_count": err_count, "errs": errs, "ds": ds,
+      "st": st, "err_count": err_count, "errs": errs, "ds": ds, "th": th,
       "head": head, "verdict": V,
       "serial_bc": serial_bc,
       "smart_passed": g(d, "smart_status", "passed"), "unreadable": unreadable, "kmed": kmed, "kio": kio,

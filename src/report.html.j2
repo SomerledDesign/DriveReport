@@ -258,6 +258,30 @@ table.ctrt span{font-size:6.4pt;color:var(--muted);white-space:nowrap}
 .vB footer .fr{float:right;padding-right:34.4pt;white-space:nowrap}
 .vB footer::after{content:"";display:block;clear:both}   /* QR 0.38in (27.4pt) + 7pt gap; plain length, older WeasyPrint ignores calc() here */
 .vB footer .qr{left:auto;right:0;top:1.7pt;margin-top:0}
+/* temperature history: fourth card in the bottom row, so full pages gain no height.
+   SCT log = recent window only, not lifetime; time per temperature band as horizontal bars. */
+.trio.quad{grid-template-columns:minmax(0,1.22fr) minmax(0,.92fr) minmax(0,1.42fr) minmax(0,1.5fr)}
+.trio.quad > .card{min-width:0}
+.trio.quad .card{padding-left:8pt;padding-right:8pt}
+.trio.quad .dsl{font-size:6.3pt}
+.trio.quad .err{white-space:normal}
+.thcard h3{margin-bottom:2pt}
+.thcard .thnote{font-size:5.8pt;color:var(--muted);line-height:1.25;margin:-1pt 0 1.5pt}
+.thcard .thnote b{font-weight:600;color:#475569}
+.thcard .thnone{font-size:7pt;color:var(--muted);margin:1pt 0 2pt}
+table.thh{width:100%;border-collapse:collapse;table-layout:fixed}
+table.thh td{padding:.2pt 0;font-size:5.9pt;line-height:1.15;vertical-align:middle;white-space:nowrap}
+table.thh td.b{width:25%;color:#334155}
+table.thh td.k{padding:0 3pt}
+table.thh td.k span{display:block;height:4.2pt;background:#EEF1F5;border-radius:1.5pt}
+table.thh td.k i{display:block;height:4.2pt;border-radius:1.5pt}
+table.thh td.v{width:37%;text-align:right;font-family:Plex;color:var(--ink)}
+table.thh i.cool{background:#7FB3E6}
+table.thh i.mild{background:#8CCB9B}
+table.thh i.warm{background:#F0BE62}
+table.thh i.hot{background:#EE9A5A}
+table.thh i.vhot{background:#E26A6A}
+.thcard .thlife{font-size:5.8pt;color:#273244;line-height:1.25;margin-top:1.5pt;border-top:0.8pt solid var(--line);padding-top:1.5pt}
 </style></head><body class="d{{ density }} v{{ variant }}{% if many %} many{% endif %}">
 {% if variant=='B' %}<div class="rule"></div>{% endif %}
 
@@ -321,7 +345,7 @@ table.ctrt span{font-size:6.4pt;color:var(--muted);white-space:nowrap}
  <tbody>{% for r in rows %}<tr class="{% if r.lvl!='good' %}hl-{{ r.lvl }}{% endif %}"><td class="dotc"><span class="dot d-{{ r.lvl }}"></span></td><td class="id">{{ r.id }}</td><td>{{ r.name }}</td><td class="n">{{ r.cur }}</td><td class="n">{{ r.worst }}</td><td class="n">{{ r.thr }}</td><td class="raw">{{ r.rawhex }}</td><td class="dec">{{ r.rawdec }}</td></tr>{% endfor %}</tbody>
 </table>
 
-<div class="trio">
+<div class="trio quad">
  <div class="card">
   <h3>{% if variant=='B' %}{{ icon('check') }}{% endif %}Self-test log</h3>
   {% for t in st %}<div class="st-row"><span class="dot d-{{ t.lvl }}"></span><span>{{ t.type }} · {{ t.status }}</span><span class="h">{{ t.hours }} h</span></div>{% else %}<div class="muted">No self-tests logged.</div>{% endfor %}
@@ -335,6 +359,17 @@ table.ctrt span{font-size:6.4pt;color:var(--muted);white-space:nowrap}
  <div class="card">
   <h3>{% if variant=='B' %}{{ icon('bars') }}{% endif %}Device statistics</h3>
   <div class="dsl">{% for s in ds %}<div class="dsr"><span class="r">{{ s.v }}</span><span class="k">{{ s.k }}</span></div>{% else %}<div class="muted">Not reported by this drive.</div>{% endfor %}</div>
+ </div>
+ <div class="card thcard">
+  <h3>{% if variant=='B' %}{{ icon('bars') }}{% endif %}Temperature history</h3>
+  {% if th.recorded %}
+  <div class="thnote"><b>Recent window only, not lifetime.</b> {{ th.note }} · {{ th.note2 }}</div>
+  <table class="thh">{% for b in th.bands %}<tr><td class="b">{{ b.label }} °C</td><td class="k"><span><i class="{{ b.lvl }}" style="width:{{ '%.1f'|format(b.pct) }}%"></i></span></td><td class="v">{{ b.time }}</td></tr>{% endfor %}</table>
+  {% else %}
+  <div class="thnone">Not recorded by this drive.</div>
+  <div class="thnote">No SCT temperature history log.</div>
+  {% endif %}
+  <div class="thlife">{% for l in th.life %}{% if not loop.first %} · {% endif %}{{ l }}{% endfor %}</div>
  </div>
 </div>
 
