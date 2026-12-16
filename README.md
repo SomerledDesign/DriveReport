@@ -6,6 +6,18 @@ Slide disk(s) in → one-page PDF health report per disk → disks spun down and
 the station pushes the PDF to the destination you picked in `drivereport-ctl setup` (folder, share, SSH, any rclone cloud, or email)
 and optionally sends a "Drive report ready — safe to remove" notice (Home Assistant, ntfy and/or a short email or text message).
 
+## Sample reports
+
+Two sample reports made with DriveReport 1.0.10 from sample SMART data. The serial numbers are made up for the samples.
+
+<p align="center">
+<a href="docs/images/DriveReport-1.0.10-sample-healthy-DEMO0001.pdf"><img src="docs/images/DriveReport-1.0.10-sample-healthy-DEMO0001.png" width="420" alt="Sample DriveReport 1.0.10 report for a healthy Samsung SSD 870 EVO 2TB with demo serial DEMO0001: PASS"></a>
+&nbsp;&nbsp;
+<a href="docs/images/DriveReport-1.0.10-sample-warning-DEMO0002.pdf"><img src="docs/images/DriveReport-1.0.10-sample-warning-DEMO0002.png" width="420" alt="Sample DriveReport 1.0.10 report for a WD Red 4TB with reallocated sectors, demo serial DEMO0002: WARN"></a>
+</p>
+
+Healthy SSD, PASS: [PDF](docs/images/DriveReport-1.0.10-sample-healthy-DEMO0001.pdf) · WD Red with reallocated sectors, WARN: [PDF](docs/images/DriveReport-1.0.10-sample-warning-DEMO0002.pdf)
+
 ## Install
 
 | Distro | Package | Command |
