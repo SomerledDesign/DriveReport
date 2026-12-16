@@ -207,6 +207,18 @@ footer .ver{font-size:5.6pt;color:#B3BBC7;white-space:nowrap}   /* version: disc
 .d4 .hdr{padding-bottom:6pt}
 .d4 .trio .card{padding:6pt 10pt 4pt}
 .d4 footer{margin-top:6pt}
+/* d5: last-resort fit for long attribute tables plus a long verdict (only used when d4 still spills to page 2) */
+.d5 table.attr td{padding-top:.1pt;padding-bottom:.1pt;font-size:6.6pt}
+.d5 table.attr .dec{font-size:6.4pt}
+.d5 table.attr th{padding:3pt 7pt}
+.d5 .verdict li{margin:0;font-size:6.9pt;line-height:1.25}
+.d5 .hero,.d5 .row2,.d5 .trio{margin-top:5pt}
+.d5 .fact{padding:2.3pt 0 2pt}
+.d5 .kv div,.d5 .st-row{padding:.4pt 0}
+.d5 .sect{margin:5pt 0 2.5pt}
+.d5 .hdr{padding-bottom:5pt}
+.d5 .trio .card{padding:5pt 10pt 3pt}
+.vB.d5 footer{margin-top:2pt}
 /* footer QR: hangs below the words, outside the flow, so nothing above it moves.
    The page is shifted up 0.14in (top margin 0.40 -> 0.26in, just inside the 0.25in printer-safe line) and the
    bottom margin grows by the same amount, so the content area and density choice are unchanged. */
@@ -272,7 +284,7 @@ table.ctrt span{font-size:6.4pt;color:var(--muted);white-space:nowrap}
   {% for k,v,m in facts %}{% if k=='Temperature' %}<div class="fact tfact"><div class="lbl">Temperature</div>{% if variant=='B' %}<div class="tg">
    <div class="row"><div class="t">{{ temp if temp is not none else "—" }}<small>°C</small></div><div class="m">{% if tmax %}peak {{ tmax }} °C{% endif %}</div></div>
    <div class="track"><div class="fill" style="width:{{ tpct }}%;background:{{ col[tlvl] }}"></div>{% if tmaxpct %}<div class="mk" style="left:{{ tmaxpct - 0.6 }}%"></div>{% endif %}</div>
-   <div class="scale"><span>0</span><span>{{ tscale }} °C rated</span></div>
+   <div class="scale"><span></span><span>{% if tspec %}{{ tspec }} °C rated{% else %}{{ tscale }} °C scale{% endif %}</span></div>
   </div>{% else %}<div class="v mono"><span class="tdot d-{{ tlvl }}"></span>{% if temp is not none %}{{ temp }} °C{% else %}—{% endif %}{% if tmax %}<span class="s">lifetime max {{ tmax }} °C</span>{% endif %}</div>{% endif %}</div>{% else %}<div class="fact"><div class="lbl">{{ k }}</div><div class="v{% if m %} mono{% endif %}{% if k=='Serial number' %} serial{% if v|length > 20 %} xlong{% elif v|length > 12 %} long{% endif %}{% endif %}">{{ v|replace('  |  ','<span class="pipe">|</span>') }}{% if k=='Power-on hours' and poh_sub %}<span class="s">{{ poh_sub }}</span>{% endif %}</div></div>{% endif %}{% endfor %}
   <div class="feats"><div class="lbl">Features</div>{% for f in feats %}<span class="feat">{{ f }}</span>{% endfor %}</div>
  </div>
@@ -322,7 +334,7 @@ table.ctrt span{font-size:6.4pt;color:var(--muted);white-space:nowrap}
  </div>
  <div class="card">
   <h3>{% if variant=='B' %}{{ icon('bars') }}{% endif %}Device statistics</h3>
-  <div class="dsl">{% for s in ds %}<div class="dsr"><span class="r">{{ s.v }}</span><span class="k">{{ s.k }}</span></div>{% endfor %}</div>
+  <div class="dsl">{% for s in ds %}<div class="dsr"><span class="r">{{ s.v }}</span><span class="k">{{ s.k }}</span></div>{% else %}<div class="muted">Not reported by this drive.</div>{% endfor %}</div>
  </div>
 </div>
 

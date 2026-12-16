@@ -57,6 +57,19 @@ RATED_TBW = {  # known endurance ratings, TB written (manufacturer spec)
  "Samsung SSD 870 EVO 2TB":1200, "Samsung SSD 870 EVO 4TB":2400,
  "Samsung SSD 860 EVO 250GB":150, "Samsung SSD 860 EVO 500GB":300, "Samsung SSD 860 EVO 1TB":600, "Samsung SSD 860 EVO 2TB":1200,
 }
+TEMP_IDS = {190, 194}            # temperature attributes: a threshold crossing is heat, not failing media
+LCC_RATED = [  # (regex on model family or model, rated load/unload cycles) - manufacturer specs; first match wins
+ (r"Travelstar|HGST.*(HTS|Z5K|Z7K)|Hitachi HTS", 600000),
+ (r"Seagate (Laptop|Mobile|Momentus)|ST\d+LM|ST\d+LX", 600000),
+ (r"WD (Blue|Black) Mobile|Scorpio|WD\d+(LPVX|BPVX|LPCX|BEKX|LPLX)", 600000),
+ (r"Toshiba.*(MQ0|MK\d+G)|MQ0\d", 600000),
+ (r"WD (Red|Green)|WD\d+(EFRX|EFAX|EFZX|EZRX|EARX)", 300000),
+ (r"Ultrastar|HGST H[UM]|WUH7|HUS7|HUH7", 600000),
+ (r"Seagate (Barracuda|IronWolf|Exos|Desktop)|ST\d+(DM|NM|VN|NE)", 300000),
+]
+LCC_FALLBACK = 300000   # conservative when the family is unknown
+LCC_CAUTION_PCT = 80
+
 COL = {"good":"#17A34A", "caution":"#E08A00", "bad":"#DC2626", "info":"#94A3B8"}
 
 def g(d, *path, default=None):
@@ -79,11 +92,17 @@ def sata_mode(s):
     return {"1.5":"SATA/150","3.0":"SATA/300","6.0":"SATA/600"}.get(m.group(1), s) if m else "—"
 
 def ata_standard(s):
+    """'ATA8-ACS T13/1699-D revision 6' -> 'ATA8-ACS rev 6'; 'ACS-2, ACS-3 T13/2161-D revision 3b' -> 'ACS-2 · ACS-3 rev 3b'.
+    Each standard once; the revision belongs to the last (newest) one and stays on the same line."""
     if not s: return "—"
-    m = re.match(r"(ATA8-ACS|ACS-\d|ATA/ATAPI-\d)", s)
+    stds = []
+    for m in re.finditer(r"ATA8-ACS|ACS-\d|ATA/ATAPI-\d", s):
+        if m.group(0) not in stds: stds.append(m.group(0))
     r = re.search(r"revision\s+(\w+)", s, re.I)
-    if m and r: return "%s  |  %s Revision %s" % (m.group(1), m.group(1), r.group(1))
-    return m.group(1) if m else s
+    if not stds: return s
+    out = " · ".join(stds)
+    if r: out += " rev\u00a0" + r.group(1)
+    return "<span style='white-space:nowrap'>%s</span>" % out
 
 def mask(s):
     if not s: return "—"
@@ -95,6 +114,48 @@ def dev_stats(d):
         for row in p.get("table", []):
             out[row["name"]] = row.get("value")
     return out
+
+def lead_int(s):
+    """Leading integer of a smartctl raw string ('23 (Min/Max 10/52)' -> 23), or None."""
+    m = re.match(r"\s*(-?\d+)", s or "")
+    return int(m.group(1)) if m else None
+
+def raw_display(a):
+    """Raw (dec) column: smartctl's own decode when the raw value is vendor-packed (temperatures, spin-up time)."""
+    raw = g(a, "raw", "value", default=0) or 0
+    rs = (g(a, "raw", "string", default="") or "").strip()
+    li = lead_int(rs)
+    if li is None or li == raw: return fmt_int(raw), False
+    if a["id"] in TEMP_IDS:
+        mm = re.search(r"Min/Max\s+(\d+)/(\d+)", rs)
+        return ("%d °C (%s/%s)" % (li, mm.group(1), mm.group(2))) if mm else "%d °C" % li, True
+    return fmt_int(li), True
+
+def lcc_rating(d):
+    key = " ".join([d.get("model_family") or "", d.get("model_name") or ""])
+    for rx, n in LCC_RATED:
+        if re.search(rx, key, re.I): return n, True
+    return LCC_FALLBACK, False
+
+def temp_peak(d, by_id, stats):
+    """Highest temperature any source remembers: smartctl/SCT lifetime max, device statistics, SCT history,
+    and the attributes' WORST values when the vendor's normalisation maps to °C (194: value = °C; 190: value = 100 - °C)."""
+    c = []   # (°C, source)
+    for v, src in ((g(d, "temperature", "lifetime_max"), "lifetime max"), (g(d, "ata_sct_status", "temperature", "lifetime_max"), "SCT lifetime max"),
+                   (stats.get("Highest Temperature"), "device statistics")):
+        if isinstance(v, int) and 0 < v < 120: c.append((v, src))
+    hist = [t for t in (g(d, "ata_sct_temperature_history", "table", default=[]) or []) if isinstance(t, int) and 0 < t < 120]
+    if hist: c.append((max(hist), "SCT history"))
+    for aid in TEMP_IDS:
+        a = by_id.get(aid)
+        if not a: continue
+        now = lead_int(g(a, "raw", "string", default=""))
+        mm = re.search(r"Min/Max\s+\d+/(\d+)", g(a, "raw", "string", default="") or "")
+        if mm: c.append((int(mm.group(1)), "%02X raw" % aid))
+        if now is None or a.get("worst") is None: continue
+        if a.get("value") == now and 0 < a["worst"] < 120: c.append((a["worst"], "%02X worst" % aid))
+        elif a.get("value") is not None and a["value"] + now == 100 and 0 < 100 - a["worst"] < 120: c.append((100 - a["worst"], "%02X worst" % aid))
+    return max(c) if c else (None, None)
 
 def build(d, host, bay, mask_serial, sample):
     now = datetime.datetime.now(ZoneInfo("America/Detroit"))
@@ -108,18 +169,30 @@ def build(d, host, bay, mask_serial, sample):
     # --- attribute rows + per-attribute status
     rows, worst_level = [], "good"
     flags = []  # (level, text)
+    tripped = []  # attributes at/under threshold: {"id","name","when": now|past,"temp","value","worst","thresh","prefail"}
     for a in attrs:
         raw = g(a, "raw", "value", default=0) or 0
         lvl = "good"
-        if (a.get("thresh", 0) and a.get("value", 255) <= a["thresh"]) or a.get("when_failed"):
-            lvl = "bad"
+        thr = a.get("thresh", 0) or 0
+        now_fail = bool(thr and a.get("value", 255) <= thr) or a.get("when_failed") == "now"
+        past_fail = not now_fail and (a.get("when_failed") == "past" or bool(thr and (a.get("worst") or 255) <= thr))
+        if now_fail or past_fail:
+            is_temp = a["id"] in TEMP_IDS
+            prefail = bool(g(a, "flags", "prefailure"))
+            # failing now: Bad. Heat, or a past dip in a non-pre-failure attribute: Caution. Past dip in a pre-failure attribute: Bad.
+            lvl = "caution" if (is_temp or (past_fail and not prefail)) else "bad"
+            tripped.append({"id": a["id"], "when": "now" if now_fail else "past", "temp": is_temp, "value": a.get("value"),
+                            "worst": a.get("worst"), "thresh": thr, "prefail": prefail})
         elif a["id"] in CRITICAL and raw > 0:
             lvl = "caution"
         elif is_ssd and a["id"] in SSD_SOFT and raw > 0:
             lvl = "caution"
         name = (HDD_NAMES.get(a["id"]) if not is_ssd else None) or NAMES.get(a["id"]) or a["name"].replace("_", " ")
+        rawdec, decoded = raw_display(a)
         rows.append({"lvl": lvl, "id": "%02X" % a["id"], "name": name, "cur": a.get("value"), "worst": a.get("worst"),
-                     "thr": a.get("thresh"), "rawhex": "%X" % raw, "rawdec": fmt_int(raw)})
+                     "thr": a.get("thresh"), "rawhex": "%X" % raw, "rawdec": rawdec, "decoded": decoded})
+        for t in tripped:
+            if t["id"] == a["id"]: t["name"] = name
         if lvl != "good": flags.append((lvl, name, raw))
 
     # --- health
@@ -130,8 +203,11 @@ def build(d, host, bay, mask_serial, sample):
         wear = max(0, 100 - stats["Percentage Used Endurance Indicator"])
     if wear is not None: wear = min(int(wear), 100)
     status = "good"
+    lcc = g(by_id.get(193, {}), "raw", "value", default=None)
+    lcc_rated, lcc_known = lcc_rating(d)
+    lcc_pct = (lcc / lcc_rated * 100) if (lcc is not None and not is_ssd and lcc < 10**8) else None
     if g(d, "smart_status", "passed") is False or any(f[0] == "bad" for f in flags): status = "bad"
-    elif flags or (wear is not None and wear <= 10): status = "caution"
+    elif flags or (wear is not None and wear <= 10) or (lcc_pct is not None and lcc_pct >= LCC_CAUTION_PCT): status = "caution"
     unreadable = bool(g(d, "_drive_station", "unreadable"))
     kern = g(d, "_drive_station", "kernel", default={}) or {}
     kmed, kio = int(kern.get("medium") or 0), int(kern.get("io") or 0)
@@ -150,8 +226,11 @@ def build(d, host, bay, mask_serial, sample):
     gib = lambda b: None if b is None else b / 1024**3   # CrystalDiskInfo's "GB" is GiB
     poh = g(d, "power_on_time", "hours")
     temp = g(d, "temperature", "current")
-    tmax = g(d, "temperature", "lifetime_max") or stats.get("Highest Temperature")
+    tmax, tmax_src = temp_peak(d, by_id, stats)
     tspec = stats.get("Specified Maximum Operating Temperature")
+    if not tspec:
+        ol = g(d, "temperature", "op_limit_max")
+        if isinstance(ol, int) and 40 <= ol <= 100: tspec = ol    # drive-reported operating limit (SCT), when sane
     tlvl = "good" if temp is None or temp < 50 else ("caution" if temp < 60 else "bad")
 
     feats = []
@@ -173,7 +252,8 @@ def build(d, host, bay, mask_serial, sample):
     facts = [  # laid out 3 per row: narrow | wide | narrow
       ("Serial number", sn if serial_bc else (mask(d.get("serial_number")) if mask_serial else d.get("serial_number", "—")), True),
       ("Interface", iface, False),
-      ("Transfer mode", "%s  |  %s" % (cur_mode, max_mode), True),
+      ("Transfer mode", ("%s  |  %s" % (cur_mode, max_mode)) if cur_mode != "—" else
+                        ("%s max<span class='s'>current link not reported</span>" % max_mode), True),
       ("Rotation rate", "SSD" if is_ssd else ("%s RPM" % fmt_int(rot) if rot else "—"), False),
       ("Standard", ata_standard(g(d, "ata_version", "string")), False),
       ("Temperature", "%s °C" % temp if temp is not None else "—", True),   # v1 shows Form factor here
@@ -196,11 +276,12 @@ def build(d, host, bay, mask_serial, sample):
 
     # --- self-test log
     st = []
-    for t in (g(d, "ata_smart_self_test_log", "standard", "table", default=[]) or [])[:3]:
+    st_tab = g(d, "ata_smart_self_test_log", "standard", "table", default=None) or g(d, "ata_smart_self_test_log", "extended", "table", default=[]) or []
+    for t in st_tab[:3]:
         ok = g(t, "status", "passed", default=None)
         st.append({"type": g(t, "type", "string", default="?").replace(" offline", ""),
-                   "status": g(t, "status", "string", default="?").replace("Completed without error", "Passed"),
-                   "lvl": "good" if ok else ("bad" if ok is False else "info"), "hours": fmt_int(t.get("lifetime_hours"))})
+                   "status": re.sub(r"^Interrupted \(.*\)$", "Interrupted", g(t, "status", "string", default="?").replace("Completed without error", "Passed")),
+                   "lvl": "good" if ok else ("bad" if ok is False else "info"), "hours": fmt_int(t.get("lifetime_hours")), "h": t.get("lifetime_hours")})
     # --- error log
     errlog = g(d, "ata_smart_error_log", "extended") or g(d, "ata_smart_error_log", "summary") or {}
     err_count = errlog.get("count", 0) or 0
@@ -226,30 +307,83 @@ def build(d, host, bay, mask_serial, sample):
     realloc = g(by_id.get(5, {}), "raw", "value", default=0) or 0
     pending = g(by_id.get(197, {}), "raw", "value", default=0) or 0
     unc = g(by_id.get(198, {}), "raw", "value", default=0) or 0
+    media_clean = not (realloc or pending or unc)
+    heat = [t for t in tripped if t["temp"]]
+    other = [t for t in tripped if not t["temp"]]
+    smart_ok = g(d, "smart_status", "passed")
     if status == "good":
         head = "Healthy drive. Safe to put into service."
     elif status == "caution":
         head = "Usable, but watch it. Not for data you can't afford to lose."
+        if heat and not other and media_clean:
+            head = "Clean media, but it has run too hot. Keep it cool."
+        elif not tripped and media_clean and lcc_pct is not None and lcc_pct >= LCC_CAUTION_PCT:
+            head = "Usable, but watch it: its head-parking wear is high."
     else:
         head = "Failing. Copy anything you need off it, then retire it."
+        if smart_ok is False:
+            head = "Failing: the drive's own SMART check says FAILED. Copy anything you need off it, then retire it."
+    if smart_ok is False:
+        V.append("The drive's own overall SMART health check reports <b>FAILED</b>.")
+    for t in [x for x in tripped if not x["temp"]]:
+        V.append("%s (%02X) %s: its value %s %s its threshold of %s%s." % (t["name"], t["id"],
+                 "is failing now" if t["when"] == "now" else "failed in the past", t["worst"] if t["when"] == "past" else t["value"],
+                 "dropped to" if t["when"] == "past" else "is at", t["thresh"],
+                 "" if t["when"] == "now" else ", though it has recovered to %s since" % t["value"]))
+    for t in heat:
+        s = "%s: %s (%02X) %s %s, threshold %s" % (
+            "Running too hot now" if t["when"] == "now" else "Ran too hot in the past", t["name"], t["id"],
+            "is at" if t["when"] == "now" else "dipped to", t["value"] if t["when"] == "now" else t["worst"], t["thresh"])
+        if tmax: s += "; peak about %d °C" % tmax
+        if temp is not None: s += ", %d °C now" % temp
+        ovl = g(d, "ata_sct_status", "temperature", "over_limit_count")
+        if ovl: s += ", %s over-temp event%s logged" % (fmt_int(ovl), "" if ovl == 1 else "s")
+        V.append(s + (". Heat history, not failing media." if t["when"] == "past" else "."))
     if realloc or pending or unc:
         V.append("%s reallocated, %s pending and %s uncorrectable sectors: the surface has started to develop bad spots. Re-test in a month; a rising count means retire it." % (fmt_int(realloc), fmt_int(pending), fmt_int(unc)))
     else:
-        V.append("No reallocated, pending or uncorrectable sectors.")
+        crc0 = g(by_id.get(199, {}), "raw", "value", default=None)
+        V.append("No reallocated, pending or uncorrectable sectors%s%s." % (" and zero CRC errors" if crc0 == 0 else "",
+                 "; overall SMART check: passed" if tripped and smart_ok is True else ""))
     if is_ssd and wear is not None:
         s = "%d%% of rated life remaining" % wear
         if endurance: s += "; %.1f TB written of %s TB rated (%.1f%%)" % (endurance["used"], fmt_int(endurance["rated"]), endurance["pct"])
         V.append(s + ".")
-    if poh: V.append("%s power-on hours, about %.1f years of running time." % (fmt_int(poh), poh / 24 / 365.25))
+    age = ("%s power-on hours (about %.1f years)" % (fmt_int(poh), poh / 24 / 365.25)) if poh else ""
+    if age and not (lcc_pct is not None and lcc): V.append("%s power-on hours, about %.1f years of running time." % (fmt_int(poh), poh / 24 / 365.25))
+    if lcc_pct is not None and lcc:
+        ss = g(by_id.get(4, {}), "raw", "value", default=None)
+        s = (age + "; head parking: " if age else "Head parking: ") + "%s load/unload cycles, %.0f%% of the %s%s rated" % (
+            fmt_int(lcc), lcc_pct, "" if lcc_known else "conservative ", "{:,}".format(lcc_rated))
+        if ss is not None and ss < 10**7: s += "; %s start/stops" % fmt_int(ss)
+        s += "."
+        if lcc_pct >= LCC_CAUTION_PCT: s += " Near the end of its rated head wear: plan to retire it."
+        V.append(s)
+    ct = g(by_id.get(188, {}), "raw", "value", default=0) or 0
+    if 0 < ct < 10**6: V.append("%s command timeout%s (BC): usually a cable or controller hiccup; watch it if it climbs." % (fmt_int(ct), "" if ct == 1 else "s"))
+    ff = g(by_id.get(254, {}), "raw", "value", default=0) or 0
+    gs = g(by_id.get(191, {}), "raw", "value", default=0) or 0
+    gs = gs if gs < 2**32 else 0   # some vendors pack extra fields into the upper bytes; do not report those as events
+    shock = (0 < ff < 10**7) or gs > 0
+    if shock:
+        parts = []
+        if 0 < ff < 10**7: parts.append("the free-fall sensor has tripped %s time%s" % (fmt_int(ff), "" if ff == 1 else "s"))
+        if gs: parts.append("%s G-sense (shock) event%s logged" % (fmt_int(gs), "" if gs == 1 else "s"))
+        V.append("Shock history: " + "; ".join(parts) + ".")
+    if not st and not unreadable:
+        V.append("No self-tests on record: run an extended self-test before trusting it%s." % (
+            ", especially after that shock history" if shock else ""))
     if err_count:
         s = "%d error%s in the drive's error log" % (err_count, "" if err_count == 1 else "s")
         if last_err_age is not None: s += ", the latest %s hours ago" % fmt_int(last_err_age)
         V.append(s + ".")
     crc = g(by_id.get(199, {}), "raw", "value", default=0) or 0
-    if crc == 0: V.append("Zero CRC errors, so cabling and connectors have been clean.")
-    if cur_mode != max_mode and "USB" in iface:
+    if crc == 0 and not media_clean: V.append("Zero CRC errors, so cabling and connectors have been clean.")
+    if cur_mode != max_mode and cur_mode != "—" and "USB" in iface:
         V.append("Linked at <span style='white-space:nowrap'>%s</span> here; that is the USB bridge, not the drive. It runs at <span style='white-space:nowrap'>%s</span> on a native SATA port." % (cur_mode, max_mode))
-    if st and st[0]["lvl"] == "good": V.append("Last self-test (%s) passed." % st[0]["type"].lower())
+    if st and st[0]["lvl"] == "good":
+        age = (poh - st[0]["h"]) if (poh and st[0].get("h") is not None) else None
+        V.append("Last self-test (%s) passed%s." % (st[0]["type"].lower(), (", %s power-on hours ago" % fmt_int(age)) if age is not None else ""))
     if kmed and not unreadable:
         head = "Failing: read errors during the test. Copy anything you need off it, then retire it."
     if kio and status == "caution" and not flags:
@@ -274,7 +408,7 @@ def build(d, host, bay, mask_serial, sample):
       "tags": [human_cap(g(d, "user_capacity", "bytes")), "SATA SSD" if is_ssd else "SATA HDD",
                "FW " + d.get("firmware_version", "?"), g(d, "sata_version", "string", default=""),
                (g(d, "form_factor", "name", default="") or "").replace(" inches", "-inch")],
-      "wear": wear, "temp": temp, "tmax": tmax, "tspec": tspec, "tlvl": tlvl,
+      "wear": wear, "temp": temp, "tmax": tmax, "tmax_src": tmax_src, "tripped": tripped, "lcc_pct": lcc_pct, "tspec": tspec, "tlvl": tlvl,
       "facts": facts, "feats": feats, "poh_sub": poh_sub, "rows": rows, "flags": flags,
       "many": len(rows) >= MANY_ROWS,
       "endurance": endurance, "writes_tb": tbw_used,
@@ -352,7 +486,7 @@ def main():
     ctx["tpct"] = max(2, min(100, (ctx["temp"] or 0) / tmax_scale * 100))
     ctx["tmaxpct"] = min(100, (ctx["tmax"] or 0) / tmax_scale * 100) if ctx["tmax"] else None
     tpl = Environment(loader=BaseLoader(), autoescape=False).from_string(TEMPLATE)
-    for density in range(0, 5):          # tighten spacing step by step until it fits on one page
+    for density in range(0, 6):          # tighten spacing step by step until it fits on one page (d5 = last resort)
         html = tpl.render(density=density, **ctx)
         doc = HTML(string=html, base_url=HERE).render()
         if len(doc.pages) == 1: break
