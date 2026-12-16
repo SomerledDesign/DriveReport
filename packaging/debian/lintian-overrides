@@ -1,0 +1,7 @@
+# Not uploaded to the Debian archive, so there is no bug to close.
+drivereport: initial-upload-closes-no-bugs
+# The report template embeds these exact fonts (OFL-1.1); they are private to the renderer.
+drivereport: font-in-non-font-package [usr/lib/drivereport/fonts/*]
+drivereport: font-outside-font-dir [usr/lib/drivereport/fonts/*]
+# Started on demand by udev (drivereport-trigger), not at boot.
+drivereport: systemd-service-file-missing-install-key [usr/lib/systemd/system/drivereport.service]

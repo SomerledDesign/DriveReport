@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Somerled.Design
+[Unit]
+Description=DriveReport delivery of finished reports (Somerled.Design/DriveReport)
+Documentation=man:drivereport(8)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/lib/drivereport/drpush.py --flush
+Nice=10
+TimeoutStartSec=30min
+# exit 1 = something is still waiting in the outbox; the timer retries it
+SuccessExitStatus=1

@@ -1,0 +1,266 @@
+.\" SPDX-License-Identifier: GPL-3.0-or-later
+.\" Copyright (C) 2026 Somerled.Design
+.TH DRIVEREPORT\-CTL 8 "2026-12-14" "drivereport @VERSION@" "System Administration"
+.SH NAME
+drivereport\-ctl \- set up and control the DriveReport disk report station
+.SH SYNOPSIS
+.B drivereport\-ctl
+.B setup
+.RI [ FLAGS ]
+.br
+.B drivereport\-ctl
+.BR status " | " push " | " test\-push " | " install\-rule " | " deny\-local
+.br
+.B drivereport\-ctl test\-notify
+.RI [ TEXT ]
+.br
+.B drivereport\-ctl deny\-auto
+.RB [ \-\-if\-empty ]
+.br
+.B drivereport\-ctl rclone\-token
+.I REMOTE
+.RI [ TYPE ]
+.br
+.B drivereport\-ctl render
+.I FIXTURE.json OUT.pdf
+.br
+.B drivereport\-ctl check
+.I DEV
+.br
+.B drivereport\-ctl
+.BR version " | " help
+.SH DESCRIPTION
+.B drivereport\-ctl
+is the one command for configuring and inspecting DriveReport, see
+.BR drivereport (8).
+Most commands need root.
+.SH COMMANDS
+.TP
+.BI setup " [FLAGS]"
+Ask once where reports go and how you are told, write the answers to
+.IR /etc/drivereport.conf
+(backed up as
+.IB file .bak\- date
+first) and deliver one test report
+.RI ( DriveReport\-test_ date _ time .pdf ,
+marked SAMPLE).
+Run again at any time; current answers are offered as defaults.
+Without flags it is interactive (and needs a terminal); with flags it asks nothing.
+Passwords and tokens are read without echo and stored under
+.I /etc/drivereport/
+with mode 600, never in the config file.
+.TP
+.B status
+Show the main settings, the trigger queue, the coordinator and timer state, the outbox and the last batch.
+.TP
+.B push
+Deliver everything waiting in the outbox now (what the timer does every 15 minutes).
+.TP
+.B test\-push
+Render a SAMPLE report and deliver it to the configured destination.
+.TP
+.BI test\-notify " \fR[\fPTEXT\fR]\fP"
+Send one test alert to every notifier in
+.B NOTIFY_TYPE
+(default text: "DriveReport test: alerts working. No disk processed.").
+.TP
+.BI rclone\-token " REMOTE \fR[\fPTYPE\fR]\fP"
+Read the output of
+.B "rclone authorize"
+on standard input, extract the token, and store it as remote
+.I REMOTE
+of type
+.I TYPE
+(default
+.BR dropbox )
+in
+.B RCLONE_CONFIG
+(mode 600, backup first).
+The remote is tested with
+.BR "rclone lsd" .
+Nothing secret is printed.
+.TP
+.B install\-rule
+Write
+.I /etc/udev/rules.d/90\-drivereport.rules
+from
+.B DOCK_USB_IDS
+and reload udev.
+.TP
+.B deny\-local
+Write the serial numbers of all of this host's non\-USB disks into
+.B DENY_SERIALS
+(backup first). Serials are not printed.
+.TP
+.BR deny\-auto " [" \-\-if\-empty ]
+Record this host's own disks in
+.IR /var/lib/drivereport/deny\-local.auto ,
+which the coordinator treats like
+.BR DENY_SERIALS .
+With
+.B \-\-if\-empty
+do nothing when
+.B DENY_SERIALS
+is already set. Run by the package at install.
+.TP
+.BI render " FIXTURE.json OUT.pdf"
+Render a report from saved
+.B "smartctl \-x \-\-json"
+output. No disk is touched.
+.TP
+.BI check " DEV"
+Say whether the coordinator would accept
+.I DEV
+and why.
+.TP
+.BR version ", " \-\-version
+Print the version.
+.TP
+.BR help ", " \-\-help
+Print a summary.
+.SH OPTIONS
+Flags of
+.BR setup :
+.TP
+.BI \-\-dest\-type " TYPE"
+.BR local ", " share ", " smb ", " ssh ", " rclone " or " email .
+.TP
+.BI \-\-dest\-target " TARGET"
+Where to: a folder
+.RB ( local ", " share ),
+.I //server/share/folder
+.RB ( smb ),
+.I user@host:/folder
+.RB ( ssh ),
+.I remote:folder
+.RB ( rclone )
+or an address
+.RB ( email ).
+Required unless the type is
+.BR local .
+.TP
+.BI \-\-notify\-type " LIST"
+.BR none ,
+or one or more of
+.BR ha " (Home Assistant), " ntfy " and " email ,
+separated by spaces (quote the list).
+.TP
+.BI \-\-notify\-email\-to " ADDRESS"
+Recipient of the short email alert, for example a carrier email\-to\-text address.
+Required with
+.BR email .
+.TP
+.BI \-\-notify\-email\-from " ADDRESS"
+Sender of the email alert (passed to sendmail as
+.BR \-f ).
+.TP
+.BI \-\-ntfy\-url " URL"
+ntfy server (default https://ntfy.sh).
+.TP
+.BI \-\-ntfy\-topic " TOPIC"
+ntfy topic.
+.TP
+.BI \-\-ha\-url " URL"
+Home Assistant base URL.
+.TP
+.BI \-\-ha\-notify\-service " SERVICE"
+For example
+.IR notify/mobile_app_phone ;
+empty picks a phone app automatically, else a persistent notification.
+.TP
+.BI \-\-smb\-credentials " FILE"
+smbclient credentials file.
+.TP
+.BI \-\-mail\-from " ADDRESS"
+Sender address for e\-mail delivery.
+.TP
+.BI \-\-rclone\-config " FILE"
+rclone configuration file.
+.TP
+.BI \-\-conf " FILE"
+Configuration file to edit (default
+.IR /etc/drivereport.conf ).
+.TP
+.B \-\-no\-test
+Do not send the test report.
+.TP
+.BR \-\-non\-interactive
+Accepted for clarity; giving any flag already means no questions.
+.SH FILES
+.TP
+.I /etc/drivereport.conf
+Configuration, see
+.BR drivereport.conf (5).
+.TP
+.I /etc/drivereport/
+Secret files (mode 600).
+.TP
+.I /var/lib/drivereport/
+Reports, raw data, outbox and state.
+.TP
+.I /var/log/drivereport.log
+Log.
+.SH EXAMPLES
+Interactive setup:
+.PP
+.EX
+drivereport\-ctl setup
+.EE
+.PP
+Reports to Dropbox, signing in on a computer with a browser and piping the token in
+(it is never shown or saved on that computer):
+.PP
+.EX
+rclone authorize "dropbox" | ssh root@station drivereport\-ctl rclone\-token dropbox dropbox
+drivereport\-ctl setup \-\-dest\-type rclone \e
+    \-\-dest\-target dropbox:Reports/Drives \-\-notify\-type none
+.EE
+.PP
+Reports to another machine over SSH, with an ntfy push:
+.PP
+.EX
+drivereport\-ctl setup \-\-dest\-type ssh \-\-dest\-target me@nas:/srv/drive\-reports \e
+    \-\-notify\-type ntfy \-\-ntfy\-topic my\-hard\-to\-guess\-topic
+.EE
+.PP
+Render a saved smartctl dump:
+.PP
+.EX
+smartctl \-x \-\-json /dev/sdb > disk.json
+drivereport\-ctl render disk.json disk.pdf
+.EE
+.PP
+Home Assistant plus a text message to a phone:
+.PP
+.EX
+drivereport\-ctl setup \-\-notify\-type "ha email" \-\-ha\-url http://ha.lan:8123 \e
+    \-\-notify\-email\-to 5551234567@txt.example \-\-notify\-email\-from station@example.com \-\-no\-test
+drivereport\-ctl test\-notify
+.EE
+.SH EXIT STATUS
+.TP
+.B 0
+Success.
+.TP
+.B 1
+Failure; for
+.B push
+something is still waiting in the outbox, for
+.B check
+the device would be refused, for
+.B setup
+the test report could not be delivered.
+.TP
+.B 2
+Usage error.
+.SH SEE ALSO
+.BR drivereport (8),
+.BR drivereport.conf (5),
+.BR rclone (1),
+.BR smbclient (1),
+.BR rsync (1)
+.SH AUTHOR
+Somerled.Design \(em
+.UR https://somerled.design/DriveReport
+Somerled.Design/DriveReport
+.UE

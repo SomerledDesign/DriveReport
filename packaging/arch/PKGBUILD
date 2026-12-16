@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Somerled.Design
+# Maintainer: Somerled.Design <support@somerled.design>
+# Build from the source tarball:  makepkg -si   (put drivereport-1.0.0.tar.gz next to this file)
+pkgname=drivereport
+pkgver=1.0.10
+pkgrel=1
+pkgdesc="Automatic one-page health reports for disks in a USB dock"
+arch=('any')
+url="https://somerled.design/DriveReport"
+license=('GPL-3.0-or-later')
+depends=('python' 'python-weasyprint' 'python-jinja' 'python-qrcode' 'smartmontools' 'hdparm' 'util-linux' 'systemd')
+optdepends=('rclone: deliver reports to cloud storage'
+            'smbclient: deliver to SMB shares'
+            'rsync: deliver over SSH')
+backup=('etc/drivereport.conf')
+install=drivereport.install
+source=("$pkgname-$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+package() {
+  cd "$srcdir/$pkgname-$pkgver"
+  make install PREFIX=/usr DESTDIR="$pkgdir"
+}

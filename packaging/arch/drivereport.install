@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Somerled.Design
+post_install() {
+  /usr/lib/drivereport/pkg-setup postinst
+  systemctl daemon-reload >/dev/null 2>&1 || true
+  systemctl enable drivereport-push.timer >/dev/null 2>&1 || true
+}
+post_upgrade() { post_install; }
+pre_remove() {
+  systemctl disable --now drivereport-push.timer >/dev/null 2>&1 || true
+}
+post_remove() {
+  systemctl daemon-reload >/dev/null 2>&1 || true
+  udevadm control --reload >/dev/null 2>&1 || true
+}

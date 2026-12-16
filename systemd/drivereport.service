@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Somerled.Design
+[Unit]
+Description=DriveReport dock coordinator (Somerled.Design/DriveReport)
+Documentation=man:drivereport(8)
+After=local-fs.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /usr/lib/drivereport/drivereport-coordinator
+Nice=5
+Restart=no
+TimeoutStopSec=120

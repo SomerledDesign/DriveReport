@@ -1,0 +1,560 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Somerled.Design
+"""drivereport-coordinator - single coordinator for the DriveReport dock station (Somerled.Design/DriveReport).
+
+udev only drops a trigger file into the queue (drivereport-trigger) and asks systemd to start
+drivereport.service. This coordinator is the only thing that touches disks:
+
+  1. First dock disk appears -> open a settle window (BATCH_WINDOW s). The window closes early
+     once BAYS disks are present.
+  2. Process the batch: settle, set the block device read-only, spin up, collect smartctl/hdparm/
+     lsblk, render each PDF.
+  3. Then, for the whole batch together: sync, spin down (hdparm -y), detach (sysfs delete).
+     Only after that are the PDFs moved into the reports dir and last.json written, so a pulled
+     PDF always means "safe to remove".
+  4. A disk that appears while a batch runs is queued, logged as a mid-batch hot-insert, and
+     re-read from scratch after a settle, once the batch is finished.
+
+Never writes to a disk under test. Refuses anything that isn't behind the dock's USB bridge.
+"""
+import argparse, glob, json, logging, os, re, shutil, signal, subprocess, sys, time
+
+CONF_PATH = "/etc/drivereport.conf"
+DEFAULTS = {
+    "DOCK_USB_IDS": "174c:55aa 152d:0562",  # ASMedia (the EC-CH2B on the station) and JMicron JMS562. Confirm with lsusb.
+    "DOCK_USB_PATHS": "",            # optional extra lock to USB port path(s), e.g. "2-1" (see /sys/bus/usb/devices)
+    "BAY_MAP": "",                   # optional overrides, e.g. "2-1:0:A 2-1:1:B" (usbdev:lun:bay) or "2-1.1:A 2-1.2:B"
+    "BAYS": "2",                     # number of bays on the dock
+    "BATCH_WINDOW": "45",            # seconds to wait for more disks after the first one
+    "SETTLE": "5",                   # seconds to let a new disk settle before touching it
+    "REAPPEAR_WAIT": "30",           # seconds to wait for a disk that dropped off (shared-power bay reset)
+    "RETRIES": "3",
+    "DISK_TIMEOUT": "900",           # give up on a disk that has not answered within this many seconds (no more retries)
+    "IDLE_EXIT": "60",               # coordinator exits after this many idle seconds; udev restarts it
+    "EJECT": "1",                    # 1 = spin down + detach after the report; 0 = leave the disk alone
+    "SERIAL_DISPLAY": "",            # full | masked (report only; filenames always use only the last 4). Empty = use MASK_SERIAL
+    "MASK_SERIAL": "1",              # legacy: 1 = report shows S6PN•••••••• (used when SERIAL_DISPLAY is empty)
+    "HOST": os.uname().nodename,
+    "DENY_SERIALS": "",              # ID_SERIAL values of this host's own disks; never processed
+    "STATE_DIR": "/var/lib/drivereport",
+    "RUN_DIR": "/run/drivereport",
+    "LOG_FILE": "/var/log/drivereport.log",
+    "APP_DIR": "/usr/lib/drivereport",
+}
+
+def load_conf(path):
+    c = dict(DEFAULTS)
+    if os.path.exists(path):
+        for line in open(path):
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line: continue
+            k, v = line.split("=", 1)
+            c[k.strip()] = v.strip().strip('"').strip("'")
+    if not c.get("HOST"): c["HOST"] = os.uname().nodename
+    return c
+
+log = logging.getLogger("drivereport")
+
+def setup_log(c):
+    log.setLevel(logging.INFO)
+    fmt = logging.Formatter("%(asctime)s %(levelname)s %(message)s")
+    sh = logging.StreamHandler(sys.stderr); sh.setFormatter(logging.Formatter("%(levelname)s %(message)s")); log.addHandler(sh)
+    try:
+        fh = logging.FileHandler(c["LOG_FILE"]); fh.setFormatter(fmt); log.addHandler(fh)
+    except OSError as e:
+        log.warning("cannot open log file %s: %s", c["LOG_FILE"], e)
+
+def run(cmd, timeout=120, check=False):
+    """subprocess.run with a hard timeout that cannot hang on a drive that stopped responding: on timeout the
+       process group is killed, and a process stuck in the kernel (D state) is abandoned after 5 s, not waited for."""
+    proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            start_new_session=True)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try: os.killpg(proc.pid, signal.SIGKILL)
+        except OSError: pass
+        try: proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired: log.error("%s did not exit after SIGKILL (stuck in the kernel); abandoned", cmd[0])
+        raise subprocess.TimeoutExpired(cmd, timeout)
+    p = subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+    if check and p.returncode != 0:
+        raise RuntimeError("%s failed (%d): %s" % (cmd[0], p.returncode, p.stderr.strip()[:300]))
+    return p
+
+KERR_MEDIUM = re.compile(r"medium error|unrecovered read error|uncorrectable error|\bUNC\b", re.I)
+KERR_IO = re.compile(r"I/O error|Sense Key|Internal target failure|Invalid field in cdb|Unaligned partial completion|"
+                     r"hostbyte=|driverbyte=|FAILED Result|timing out command|device offlined", re.I)
+def classify_kernel(lines):
+    """Kernel messages about one disk during its job -> counts of medium (bad-sector) and other I/O errors."""
+    med = [l for l in lines if KERR_MEDIUM.search(l)]
+    io = [l for l in lines if KERR_IO.search(l) and l not in med]
+    sectors = sorted({int(m.group(1)) for l in med for m in [re.search(r"sector (\d+)", l)] if m})
+    return {"medium": len(med), "io": len(io), "sectors": sectors[:10], "samples": [l[-200:] for l in (med + io)[:6]]}
+
+def last4(s): return re.sub(r"[^A-Za-z0-9]", "", s or "")[-4:] or "xxxx"
+def slug(s): return re.sub(r"[^A-Za-z0-9._-]+", "-", (s or "drive").strip()).strip("-")[:60]
+
+# ---------------------------------------------------------------- real hardware backend
+class RealDisks:
+    simulated = False
+    def __init__(self, c):
+        self.c = c
+        self.ids = {x.lower() for x in c["DOCK_USB_IDS"].split()}
+        self.paths = set(c["DOCK_USB_PATHS"].split())
+        self.deny = set(c["DENY_SERIALS"].split())
+        # plus this host's own disks recorded automatically at package install (drivereport-ctl deny-auto)
+        try:
+            self.deny |= set(open(os.path.join(c["STATE_DIR"], "deny-local.auto")).read().split())
+        except OSError:
+            pass
+
+    def udev(self, kname):
+        p = run(["udevadm", "info", "--query=property", "--name=/dev/" + kname], timeout=15)
+        return dict(l.split("=", 1) for l in p.stdout.splitlines() if "=" in l)
+
+    def usb_parent(self, kname):
+        """Return (usbdev_name, vid:pid, lun) for the USB device a block disk hangs off, or None."""
+        real = os.path.realpath("/sys/block/" + kname)
+        if "/usb" not in real: return None
+        lun = None
+        m = re.search(r"/(\d+):(\d+):(\d+):(\d+)/block/", real)
+        if m: lun = int(m.group(4))
+        d = real
+        while d != "/" and d:
+            vid, pid = os.path.join(d, "idVendor"), os.path.join(d, "idProduct")
+            if os.path.exists(vid) and os.path.exists(pid):
+                return os.path.basename(d), "%s:%s" % (open(vid).read().strip(), open(pid).read().strip()), lun
+            d = os.path.dirname(d)
+        return None
+
+    def eligible(self, kname):
+        """Whitelist check. Returns (ok, reason, info)."""
+        if not re.fullmatch(r"sd[a-z]+", kname): return False, "not a SCSI/USB disk name", {}
+        if not os.path.exists("/sys/block/" + kname): return False, "gone", {}
+        try:
+            if int(open("/sys/block/%s/size" % kname).read().strip() or 0) == 0:
+                return False, "empty bay (no medium)", {}
+        except (OSError, ValueError): pass
+        up = self.usb_parent(kname)
+        if not up: return False, "not behind USB (an internal disk)", {}
+        usbdev, vidpid, lun = up
+        if vidpid.lower() not in self.ids: return False, "USB %s is not the dock (DOCK_USB_IDS)" % vidpid, {}
+        if self.paths and not any(usbdev == p or usbdev.startswith(p + ".") for p in self.paths):
+            return False, "USB path %s not in DOCK_USB_PATHS" % usbdev, {}
+        u = self.udev(kname)
+        serial = u.get("ID_SERIAL_SHORT") or u.get("ID_SERIAL", "")
+        if u.get("ID_SERIAL") in self.deny or serial in self.deny: return False, "serial is on DENY_SERIALS", {}
+        mounts = open("/proc/mounts").read()
+        if re.search(r"^/dev/%s\d*\s" % kname, mounts, re.M): return False, "has a mounted filesystem", {}
+        if glob.glob("/sys/block/%s/holders/*" % kname) or glob.glob("/sys/block/%s/%s*/holders/*" % (kname, kname)):
+            return False, "in use by LVM/MD/dm (holders)", {}
+        return True, "dock disk", {"usbdev": usbdev, "vidpid": vidpid, "lun": lun, "id_serial": u.get("ID_SERIAL", ""), "serial": serial}
+
+    def find_by_serial(self, id_serial):
+        for p in glob.glob("/dev/disk/by-id/usb-*"):
+            if "-part" in p: continue
+            k = os.path.basename(os.path.realpath(p))
+            if self.udev(k).get("ID_SERIAL") == id_serial: return k
+        return None
+
+    def settle(self, kname, secs):
+        run(["udevadm", "settle", "--timeout=30"], timeout=40)
+
+    def kernel_errors(self, kname, since):
+        """Kernel log lines that name this disk since <since> (epoch). Read-only; time-boxed."""
+        try: p = run(["journalctl", "-k", "-o", "cat", "--no-pager", "--since", "@%d" % int(since)], timeout=20)
+        except subprocess.TimeoutExpired: return []
+        lines = p.stdout.splitlines()
+        if p.returncode != 0 or not lines:   # no journal: fall back to the kernel ring buffer (whole boot)
+            try: lines = run(["dmesg", "--notime"], timeout=20).stdout.splitlines()
+            except subprocess.TimeoutExpired: return []
+        pat = re.compile(r"(\[|\bdev )%s(\]|\b)" % re.escape(kname))
+        return [l for l in lines if pat.search(l)]
+        time.sleep(secs)
+        if not os.path.exists("/dev/" + kname): raise FileNotFoundError(kname)
+
+    def set_ro(self, kname):
+        run(["blockdev", "--setro", "/dev/" + kname], check=True)
+
+    def spin_up(self, kname):
+        # a single direct read wakes the drive; read-only
+        run(["dd", "if=/dev/" + kname, "of=/dev/null", "bs=4096", "count=1", "iflag=direct", "status=none"], timeout=60, check=True)
+
+    def smart(self, kname):
+        for dargs in (["-d", "sat"], []):
+            p = run(["smartctl", "-x", "--json"] + dargs + ["/dev/" + kname], timeout=180)
+            try: j = json.loads(p.stdout)
+            except ValueError: j = None
+            # exit bits 0/1 = command line / device open failure -> try the next method
+            if j is not None and not (p.returncode & 0b11) and j.get("model_name"):
+                j.setdefault("_drive_station", {})["smartctl_args"] = " ".join(dargs) or "auto"
+                return j
+        raise RuntimeError("smartctl could not read SMART data from /dev/%s" % kname)
+
+    def hdparm_features(self, kname):
+        p = run(["hdparm", "-I", "/dev/" + kname], timeout=60)
+        f = []
+        for line in p.stdout.splitlines():
+            if line.strip().startswith("*") and "Device Sleep" in line: f.append("DevSleep")
+        return sorted(set(f)), p.stdout
+
+    def lsblk(self, kname):
+        p = run(["lsblk", "-J", "-b", "-o", "NAME,SIZE,TYPE,TRAN,MODEL,FSTYPE,MOUNTPOINT", "/dev/" + kname], timeout=30)
+        try: return json.loads(p.stdout)
+        except ValueError: return {}
+
+    def spin_down_and_detach(self, kname):
+        """Flush, spin down, detach. Each step is time-boxed; a drive that refuses to spin down is still detached.
+           Returns a list of problems (empty = clean). The disk is read-only, so only its own buffers are flushed
+           (a global sync could block on unrelated I/O)."""
+        notes = []
+        try: run(["blockdev", "--flushbufs", "/dev/" + kname], timeout=30)
+        except subprocess.TimeoutExpired: notes.append("flush timed out")
+        try:
+            p = run(["hdparm", "-y", "/dev/" + kname], timeout=30)
+            if p.returncode != 0:
+                notes.append("spin-down refused: " + ((p.stderr or p.stdout).strip().splitlines() or ["?"])[-1][:100])
+        except subprocess.TimeoutExpired:
+            notes.append("spin-down timed out")
+        time.sleep(2)
+        dele = "/sys/block/%s/device/delete" % kname
+        if os.path.exists(dele):   # via a child process, so a stuck SCSI layer cannot hang the coordinator
+            run(["sh", "-c", 'echo 1 > "$0"', dele], timeout=30, check=True)
+        return notes
+
+# ---------------------------------------------------------------- simulated backend (tests)
+class FakeDisks:
+    """Fake devices from <fake_dir>/<kname>.json: {"fixture": path, "id_serial": "...", "usbdev": "2-1", "lun": 0,
+       "dock": true, "work_secs": 3}. No hardware is touched; every action is logged as SIMULATED."""
+    simulated = True
+    def __init__(self, c, fake_dir):
+        self.c, self.dir = c, fake_dir
+    def _f(self, k):
+        p = os.path.join(self.dir, k + ".json")
+        return json.load(open(p)) if os.path.exists(p) else None
+    def eligible(self, k):
+        f = self._f(k)
+        if not f: return False, "gone", {}
+        if not f.get("dock", True): return False, "not behind USB (an internal disk)", {}
+        if f.get("empty"): return False, "empty bay (no medium)", {}
+        return True, "dock disk (simulated)", {"usbdev": f.get("usbdev", "2-1"), "vidpid": "152d:0562", "lun": f.get("lun", 0),
+                                               "id_serial": f["id_serial"], "serial": f["id_serial"]}
+    def find_by_serial(self, s):
+        for p in glob.glob(os.path.join(self.dir, "*.json")):
+            if json.load(open(p)).get("id_serial") == s: return os.path.basename(p)[:-5]
+        return None
+    def settle(self, k, secs):
+        time.sleep(min(secs, 1))
+        if not self._f(k): raise FileNotFoundError(k)
+    def set_ro(self, k): log.info("SIMULATED blockdev --setro /dev/%s", k)
+    def spin_up(self, k):
+        log.info("SIMULATED spin-up read /dev/%s", k)
+        f = self._f(k) or {}
+        if f.get("unreadable"): raise RuntimeError("dd failed (1): dd: error reading '/dev/%s': Remote I/O error (simulated)" % k)
+        if f.get("hang"): run(["sleep", "600"], timeout=float(f["hang"]))   # a drive that stops answering mid-command
+    def smart(self, k):
+        f = self._f(k)
+        if not f: raise FileNotFoundError(k)
+        time.sleep(f.get("work_secs", 2))
+        if f.get("drop_once") and not os.path.exists(os.path.join(self.dir, k + ".dropped")):
+            open(os.path.join(self.dir, k + ".dropped"), "w").close()
+            raise FileNotFoundError(k + " (simulated bay reset)")
+        return json.load(open(f["fixture"]))
+    def hdparm_features(self, k): return [], ""
+    def lsblk(self, k): return {}
+    def udev(self, k):
+        f = self._f(k) or {}
+        return {"ID_MODEL": f.get("model", "")}
+    def kernel_errors(self, k, since):
+        return [l.replace("@DEV@", k) for l in (self._f(k) or {}).get("klog", [])]
+    def spin_down_and_detach(self, k):
+        log.info("SIMULATED blockdev --flushbufs; hdparm -y /dev/%s; echo 1 > /sys/block/%s/device/delete", k, k)
+        f = self._f(k) or {}
+        return ["spin-down refused: SG_IO: bad/missing sense data (simulated)"] if f.get("spin_down_fails") else []
+
+# ---------------------------------------------------------------- coordinator
+class Coordinator:
+    def __init__(self, c, disks):
+        self.c, self.d = c, disks
+        self.q = os.path.join(c["RUN_DIR"], "queue")
+        self.reports = os.path.join(c["STATE_DIR"], "reports")
+        self.work = os.path.join(c["STATE_DIR"], "work")
+        self.raw = os.path.join(c["STATE_DIR"], "raw")
+        for p in (self.q, self.reports, self.work, self.raw): os.makedirs(p, exist_ok=True)
+        self.bays = max(1, int(c["BAYS"]))
+        self.batch_members = set()     # id_serials in the running batch
+        self.batch_running = False
+
+    def queued(self):
+        out = {}
+        for p in glob.glob(os.path.join(self.q, "*")):
+            try: ts = float(open(p).read().split()[0])
+            except (OSError, ValueError, IndexError): ts = os.path.getmtime(p)
+            out[os.path.basename(p)] = ts
+        return out
+
+    def take(self, k):
+        try: os.unlink(os.path.join(self.q, k))
+        except FileNotFoundError: pass
+
+    def gather_batch(self):
+        """Wait for the first eligible disk, then hold a settle window for more (closes early at BAYS)."""
+        batch, info = [], {}
+        start = None
+        while True:
+            for k, ts in sorted(self.queued().items(), key=lambda x: x[1]):
+                if k in batch: continue
+                ok, why, inf = self.d.eligible(k)
+                if not ok:
+                    log.info("ignoring %s: %s", k, why); self.take(k); continue
+                if inf["id_serial"] in {info[b]["id_serial"] for b in batch}:
+                    log.info("%s is a re-appearance of a disk already in this batch; ignoring", k); self.take(k); continue
+                inf["queued_ts"] = ts
+                batch.append(k); info[k] = inf; self.take(k)
+                if start is None:
+                    start = time.time()
+                    log.info("disk %s arrived (serial …%s); settle window %ss for up to %d bay(s)", k, last4(inf["serial"]), self.c["BATCH_WINDOW"], self.bays)
+                else:
+                    log.info("disk %s joined the batch %.0fs into the window", k, time.time() - start)
+            if start is None:
+                return None, None
+            if len(batch) >= self.bays:
+                log.info("all %d bay(s) filled; closing the window early", self.bays); return batch, info
+            if time.time() - start >= float(self.c["BATCH_WINDOW"]):
+                log.info("window closed with %d disk(s)", len(batch)); return batch, info
+            time.sleep(1)
+
+    def bay_of(self, inf, batch_infos):
+        bm = dict(x.rsplit(":", 1) for x in self.c["BAY_MAP"].split() if ":" in x)
+        key_lun = "%s:%s" % (inf["usbdev"], inf["lun"])
+        if key_lun in bm: return bm[key_lun]
+        if inf["usbdev"] in bm: return bm[inf["usbdev"]]
+        # default: one bridge with LUNs 0/1 -> A/B; separate bridges -> order by USB port path
+        letters = "ABCDEFGH"
+        if inf["lun"] not in (None, 0) or len({i["usbdev"] for i in batch_infos}) == 1:
+            return letters[(inf["lun"] or 0) % len(letters)]
+        ports = sorted({i["usbdev"] for i in batch_infos})
+        return letters[ports.index(inf["usbdev"]) % len(letters)]
+
+    def collect(self, k, inf):
+        """Settle, read-only, spin up, collect. Retries if the disk drops off (shared-power bay reset)."""
+        tries = int(self.c["RETRIES"]); t0 = time.time(); last = "?"
+        for attempt in range(1, tries + 1):
+            if attempt > 1 and time.time() - t0 > float(self.c["DISK_TIMEOUT"]):
+                raise RuntimeError("%s: no answer within DISK_TIMEOUT=%ss (last error: %s)" % (k, self.c["DISK_TIMEOUT"], last))
+            try:
+                self.d.settle(k, float(self.c["SETTLE"]))
+                self.d.set_ro(k)
+                self.d.spin_up(k)
+                j = self.d.smart(k)
+                feats, hd = self.d.hdparm_features(k)
+                ds = j.setdefault("_drive_station", {})
+                ds["features_extra"] = feats; ds["lsblk"] = self.d.lsblk(k)
+                return k, j, hd
+            except (FileNotFoundError, RuntimeError, subprocess.TimeoutExpired, OSError) as e:
+                last = ("timed out after %ss: %s" % (e.timeout, e.cmd[0])) if isinstance(e, subprocess.TimeoutExpired) else str(e)
+                log.warning("%s: attempt %d/%d failed: %s", k, attempt, tries, last)
+                if attempt == tries: break
+                deadline = time.time() + float(self.c["REAPPEAR_WAIT"])
+                nk = None
+                while time.time() < deadline:
+                    nk = self.d.find_by_serial(inf["id_serial"])
+                    if nk: break
+                    time.sleep(1)
+                if not nk:
+                    raise RuntimeError("%s did not come back within %ss" % (k, self.c["REAPPEAR_WAIT"]))
+                if nk != k: log.info("disk came back as %s", nk)
+                k = nk
+        raise RuntimeError("%s: giving up after %d attempts (last error: %s)" % (k, tries, last))
+
+    def scan_kernel(self, k, since, r):
+        """Kernel I/O errors logged for this disk during its job; they feed the verdict (medium error = FAIL)."""
+        try: kern = classify_kernel(self.d.kernel_errors(k, since))
+        except Exception as e:
+            log.warning("%s: could not read the kernel log: %s", k, e); return None
+        if kern["medium"] or kern["io"]:
+            r["kernel_errors"] = {"medium": kern["medium"], "io": kern["io"]}
+            log.warning("%s: kernel logged %d medium error(s) and %d other I/O error(s) during the job%s", k, kern["medium"], kern["io"],
+                        (" (sectors %s)" % ", ".join(map(str, kern["sectors"]))) if kern["sectors"] else "")
+            return kern
+        return None
+
+    def unreadable_json(self, k, inf, err):
+        """Stand-in smartctl JSON for a drive that could not be read, so it still gets a full (FAIL) report."""
+        u = {}
+        try: u = self.d.udev(k)
+        except Exception: pass
+        model = (u.get("ID_MODEL") or "").replace("_", " ").strip() or "Unreadable drive"
+        size = None
+        try: size = int(open("/sys/block/%s/size" % k).read()) * 512 if not self.d.simulated else None
+        except (OSError, ValueError): pass
+        return {"model_name": model, "serial_number": inf.get("serial", ""), "smart_status": {},
+                "user_capacity": {"bytes": size} if size else {}, "device": {"name": "/dev/" + k, "type": "sat"},
+                "_drive_station": {"unreadable": True, "error": str(err), "smartctl_args": "-"}}
+
+    def render(self, j, bay, out):
+        jp = out[:-4] + ".json"
+        json.dump(j, open(jp, "w"))
+        cmd = [sys.executable, os.path.join(self.c["APP_DIR"], "drive_report.py"), jp, "-o", out,
+               "--host", self.c["HOST"], "--bay", bay, "--variant", "B"]
+        if self.serial_masked(): cmd.append("--mask-serial")
+        p = run(cmd, timeout=300)
+        if p.returncode != 0 or not os.path.exists(out):
+            raise RuntimeError("render failed: " + (p.stderr.strip().splitlines() or ["?"])[-1])
+        return p.stdout.strip()
+
+    def serial_masked(self):
+        sd = (self.c.get("SERIAL_DISPLAY") or "").strip().lower()
+        if sd == "full": return False
+        if sd == "masked": return True
+        if sd: log.warning("SERIAL_DISPLAY=%r is not full or masked; masking", sd); return True
+        return self.c.get("MASK_SERIAL", "1") == "1"
+
+    def unique(self, name):
+        # 1.0.9 (owner's decision, 2026-12-15): no -2/-3 suffix. One report per drive per day; a same-day rescan replaces it.
+        return name
+
+    def run_batch(self, batch, info):
+        self.batch_running = True
+        self.batch_members = {info[k]["id_serial"] for k in batch}
+        t0 = time.time(); results = []; warnings = []
+        infos = [info[k] for k in batch]
+        for k in batch:
+            inf = info[k]; bay = self.bay_of(inf, infos)
+            r = {"dev": k, "bay": bay, "serial_last4": last4(inf["serial"]), "ok": False}
+            since = max(float(inf.get("queued_ts") or t0) - 60, getattr(self, "last_end", 0))
+            try:
+                k2, j, hd = self.collect(k, inf)
+                r["dev"] = k2
+                kern = self.scan_kernel(k2, since, r)
+                if kern: j.setdefault("_drive_station", {})["kernel"] = kern
+                model = j.get("model_name", "drive")
+                name = self.unique("%s_%s_%s.pdf" % (time.strftime("%Y-%m-%d"), slug(model), last4(j.get("serial_number") or inf["serial"])))
+                out = os.path.join(self.work, name)
+                msg = self.render(j, bay, out)
+                st = re.search(r"status (\w+)", msg)
+                r.update(model=model, pdf=name, status=st.group(1) if st else "?", ok=True)
+                log.info("bay %s: %s rendered (%s)", bay, name, r["status"])
+            except Exception as e:
+                r["error"] = str(e); warnings.append("%s: %s" % (k, e)); log.error("bay %s %s: %s", bay, k, e)
+                if "No medium found" in str(e):   # the bay emptied (disk pulled) before it could be read: nothing to grade
+                    log.info("bay %s: no medium in %s (bay empty or disk pulled); no report", bay, k)
+                    results.append(r); continue
+                r["status"] = "bad"; r["unreadable"] = True
+                try:   # a drive that cannot be read still gets a full report with a FAIL verdict
+                    j = self.unreadable_json(r["dev"], inf, e)
+                    kern = self.scan_kernel(r["dev"], since, r)
+                    if kern: j["_drive_station"]["kernel"] = kern
+                    model = j["model_name"]
+                    name = self.unique("%s_%s_%s.pdf" % (time.strftime("%Y-%m-%d"), slug(model), last4(inf["serial"])))
+                    self.render(j, bay, os.path.join(self.work, name))
+                    r.update(model=model, pdf=name, ok=True)
+                    log.info("bay %s: %s rendered (bad: drive could not be read)", bay, name)
+                except Exception as e2:
+                    log.error("bay %s: could not render the failure report either: %s", bay, e2)
+            results.append(r)
+            self.note_midbatch_arrivals(t0, warnings)
+        # spin down + detach all together at the end
+        for r in results:
+            r["ejected"] = False
+            if self.c["EJECT"] != "1": continue
+            k = self.d.find_by_serial(info[batch[results.index(r)]]["id_serial"]) or r["dev"]
+            ok, why, _ = self.d.eligible(k)
+            if not ok: log.warning("not ejecting %s: %s", k, why); continue
+            try:
+                notes = self.d.spin_down_and_detach(k) or []
+                r["ejected"] = True; r["spun_down"] = not notes
+                if notes:
+                    warnings.append("eject %s: %s" % (k, "; ".join(notes)))
+                    log.warning("bay %s: %s detached, but %s", r["bay"], k, "; ".join(notes))
+                else:
+                    log.info("bay %s: %s spun down and detached", r["bay"], k)
+            except Exception as e:
+                warnings.append("eject %s: %s" % (k, e)); log.error("eject %s failed: %s", k, e)
+        # publish PDFs only now, so a PDF in reports/ means the disk is safe to remove
+        for r in results:
+            if r.get("ok"):
+                os.replace(os.path.join(self.work, r["pdf"]), os.path.join(self.reports, r["pdf"]))
+                raw = os.path.join(self.work, r["pdf"][:-4] + ".json")
+                if os.path.exists(raw): os.replace(raw, os.path.join(self.raw, r["pdf"][:-4] + ".json"))
+        self.queue_push(results)
+        self.note_midbatch_arrivals(t0, warnings)
+        last = {"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "host": self.c["HOST"], "simulated": self.d.simulated,
+                "seconds": round(time.time() - t0, 1), "batch": results, "warnings": warnings,
+                "safe_to_remove": all(r.get("ejected") or self.c["EJECT"] != "1" for r in results)}
+        tmp = os.path.join(self.c["STATE_DIR"], "last.json.tmp")
+        json.dump(last, open(tmp, "w"), indent=1); os.replace(tmp, os.path.join(self.c["STATE_DIR"], "last.json"))
+        log.info("batch done: %d disk(s), %d report(s), %.0fs", len(results), sum(bool(r["ok"]) for r in results), time.time() - t0)
+        self.batch_running = False; self.batch_members = set(); self.last_end = time.time()
+        return last
+
+    def queue_push(self, results):
+        """Hand published PDFs to drpush (outbox marker + non-blocking start). Never delays or blocks the eject."""
+        try:
+            outbox = os.path.join(self.c["STATE_DIR"], "outbox"); os.makedirs(outbox, exist_ok=True)
+            n = 0
+            for r in results:
+                if not r.get("ok"): continue
+                m = {"pdf": r["pdf"], "bay": r["bay"], "model": r.get("model", ""), "status": r.get("status", ""),
+                     "unreadable": bool(r.get("unreadable")),
+                     "ejected": bool(r.get("ejected")) or self.c["EJECT"] != "1", "simulated": self.d.simulated,
+                     "queued": time.strftime("%Y-%m-%dT%H:%M:%S"), "attempts": 0}
+                tmp = os.path.join(outbox, "." + r["pdf"] + ".json.tmp")
+                json.dump(m, open(tmp, "w"), indent=1); os.replace(tmp, os.path.join(outbox, r["pdf"] + ".json")); n += 1
+            if not n: return
+            if self.d.simulated or self.c.get("_PUSH_INLINE") == "1":
+                cmd = [sys.executable, os.path.join(self.c["APP_DIR"], "drpush.py"), "--conf", self.c["_CONF"], "--flush"]
+                for kv in self.c.get("_SET", []): cmd += ["--set", kv]
+            else:
+                cmd = ["systemctl", "--no-block", "start", "drivereport-push.service"]
+            subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            log.info("%d report(s) queued for delivery (%s)", n, self.c.get("DEST_TYPE", "local"))
+        except Exception as e:
+            log.error("could not queue delivery (reports are still in reports/, timer will retry): %s", e)
+
+    def note_midbatch_arrivals(self, t0, warnings):
+        for k, ts in self.queued().items():
+            if ts < t0 or getattr(self, "_warned", {}).get(k) == ts: continue
+            ok, why, inf = self.d.eligible(k)
+            if ok and inf["id_serial"] in self.batch_members:
+                log.info("%s is a batch disk re-appearing (bay reset); ignoring trigger", k); self.take(k); continue
+            if ok:
+                msg = "%s was hot-inserted mid-batch; queued, will be re-read from scratch after the batch" % k
+                log.warning(msg); warnings.append(msg)
+                self.__dict__.setdefault("_warned", {})[k] = ts
+
+    def loop(self):
+        idle_since = time.time()
+        while True:
+            batch, info = self.gather_batch()
+            if batch:
+                self.run_batch(batch, info); idle_since = time.time()
+                if self.queued():
+                    log.info("handling disks queued during the batch after a %ss settle", self.c["SETTLE"])
+                    time.sleep(float(self.c["SETTLE"]))
+                continue
+            if time.time() - idle_since > float(self.c["IDLE_EXIT"]):
+                log.info("idle; exiting"); return
+            time.sleep(1)
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--conf", default=CONF_PATH)
+    ap.add_argument("--simulate", metavar="FAKE_DIR", help="test mode: fake devices from FAKE_DIR, no hardware touched")
+    ap.add_argument("--set", action="append", default=[], help="override a config value KEY=VALUE")
+    ap.add_argument("--check", metavar="DEV", help="print whether a device would be accepted, then exit")
+    a = ap.parse_args()
+    c = load_conf(a.conf)
+    for kv in a.set: k, v = kv.split("=", 1); c[k] = v
+    c["_CONF"] = a.conf; c["_SET"] = list(a.set)
+    setup_log(c)
+    d = FakeDisks(c, a.simulate) if a.simulate else RealDisks(c)
+    if a.check:
+        ok, why, inf = d.eligible(os.path.basename(a.check))
+        print("%s: %s (%s)" % (a.check, "ACCEPT" if ok else "REJECT", why)); return 0 if ok else 1
+    Coordinator(c, d).loop()
+
+if __name__ == "__main__":
+    sys.exit(main())

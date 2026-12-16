@@ -1,0 +1,333 @@
+{# SPDX-License-Identifier: GPL-3.0-or-later
+   Copyright (C) 2026 Somerled.Design #}
+{% macro icon(n, c='#2F54EB', sz=10) -%}
+<svg class="ic" xmlns="http://www.w3.org/2000/svg" width="{{sz}}" height="{{sz}}" viewBox="0 0 16 16" fill="none" stroke="{{c}}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+{%- if n=='shield' %}<path d="M8 1.8 L13.4 4 V8 C13.4 11.1 11.2 13.3 8 14.3 C4.8 13.3 2.6 11.1 2.6 8 V4 Z"/><path d="M5.7 8.1 L7.3 9.7 L10.4 6.5"/>
+{%- elif n=='battery' %}<rect x="1.8" y="4.8" width="10.8" height="6.4" rx="1.6"/><path d="M14.4 7.1 V8.9"/><path d="M4.2 8 H9.6" stroke-width="2.4"/>
+{%- elif n=='disk' %}<circle cx="8" cy="8" r="6.2"/><circle cx="8" cy="8" r="1.6"/><path d="M8 3.6 A4.4 4.4 0 0 1 12.4 8"/>
+{%- elif n=='list' %}<path d="M6 4.3 H13.6 M6 8 H13.6 M6 11.7 H13.6"/><circle cx="3" cy="4.3" r=".6" fill="{{c}}"/><circle cx="3" cy="8" r=".6" fill="{{c}}"/><circle cx="3" cy="11.7" r=".6" fill="{{c}}"/>
+{%- elif n=='check' %}<circle cx="8" cy="8" r="6.2"/><path d="M5.4 8.2 L7.2 10 L10.7 6.3"/>
+{%- elif n=='alert' %}<path d="M8 2.3 L14.1 13.1 H1.9 Z"/><path d="M8 6.6 V9.2"/><circle cx="8" cy="11.2" r=".5" fill="{{c}}"/>
+{%- elif n=='bars' %}<path d="M3 13.2 V8.6 M8 13.2 V3.6 M13 13.2 V6.4"/>
+{%- elif n=='bang' %}<path d="M8 3.6 V9" stroke-width="2.4"/><circle cx="8" cy="12.3" r="1.1" fill="{{c}}" stroke="none"/>
+{%- elif n=='tick' %}<path d="M3.6 8.4 L6.7 11.4 L12.6 5" stroke-width="2.4"/>
+{%- elif n=='x' %}<path d="M4.4 4.4 L11.6 11.6 M11.6 4.4 L4.4 11.6" stroke-width="2.4"/>
+{%- endif %}</svg>
+{%- endmacro %}
+{% macro ttl(n, text) -%}
+{%- if variant=='B' %}<div class="ttl">{{ icon(n) }}<span>{{ text }}</span></div>{% else %}<div class="lbl">{{ text }}</div>{% endif -%}
+{%- endmacro %}
+<!doctype html>
+<html><head><meta charset="utf-8"><title>{{ model }} drive report</title>
+<style>
+@font-face{font-family:Inter;src:url(fonts/Inter-Regular.ttf);font-weight:400}
+@font-face{font-family:Inter;src:url(fonts/Inter-Medium.ttf);font-weight:500}
+@font-face{font-family:Inter;src:url(fonts/Inter-SemiBold.ttf);font-weight:600}
+@font-face{font-family:Inter;src:url(fonts/Inter-Bold.ttf);font-weight:700}
+@font-face{font-family:InterD;src:url(fonts/Inter-Bold.ttf);font-weight:700}
+@font-face{font-family:InterD;src:url(fonts/Inter-SemiBold.ttf);font-weight:600}
+@font-face{font-family:Plex;src:url(fonts/IBMPlexMono-Regular.ttf);font-weight:400}
+@font-face{font-family:Plex;src:url(fonts/IBMPlexMono-Medium.ttf);font-weight:500}
+@font-face{font-family:Plex;src:url(fonts/IBMPlexMono-SemiBold.ttf);font-weight:600}
+:root{--ink:#0B1220;--muted:#64748B;--faint:#94A3B8;--line:#E6EAF0;--card:#F6F8FB;--accent:#2F54EB;
+ --good:{{col.good}};--caution:{{col.caution}};--bad:{{col.bad}};--st:{{ col[status] }};}
+@page{size:Letter;margin:0.4in 0.48in 0.32in 0.48in}
+*{box-sizing:border-box}
+html{font-family:Inter;font-size:8.4pt;color:var(--ink);line-height:1.35;font-variant-numeric:tabular-nums}
+body{margin:0}
+.mono{font-family:Plex}
+.eyebrow{font-size:6.6pt;letter-spacing:.16em;text-transform:uppercase;color:var(--muted);font-weight:600}
+.lbl{font-size:6.3pt;letter-spacing:.11em;text-transform:uppercase;color:var(--faint);font-weight:600;margin-bottom:1.5pt}
+
+/* header */
+.hdr{display:grid;grid-template-columns:1fr auto;align-items:end;padding-bottom:8pt;border-bottom:1px solid var(--line)}
+.hdr .top{display:flex;align-items:center;gap:7pt;margin-bottom:5pt}
+.hdr .top .eyebrow{color:var(--accent)}
+.sample{font-size:5.8pt;letter-spacing:.14em;font-weight:700;color:#B45309;border:0.8pt solid #F3C46B;background:#FFF8E8;border-radius:3pt;padding:1pt 4.5pt}
+h1{font-family:InterD;font-weight:700;font-size:20pt;letter-spacing:-.02em;margin:0;line-height:1.1}
+.family{color:var(--muted);font-size:8.2pt;margin-top:2pt}
+.tags{margin-top:6pt}
+.fam{color:var(--muted);font-size:7.8pt;margin-right:8pt;vertical-align:.3pt}
+.tag{display:inline-block;font-size:7pt;font-weight:500;color:#334155;background:#EEF2F7;border-radius:10pt;padding:2pt 7pt;margin-right:4pt}
+.tag.mono{font-family:Plex;font-size:6.9pt}
+.brand{text-align:right}
+.brand .wm{font-family:InterD;font-weight:700;font-size:10.5pt;letter-spacing:-.01em}
+.brand .wm span{color:var(--accent)}
+.brand .sub{color:var(--muted);font-size:7pt;margin-top:2pt}
+.status-pill{display:inline-block;margin-top:7pt;font-size:7.4pt;font-weight:700;color:#fff;background:var(--st);border-radius:10pt;padding:2.5pt 9pt;letter-spacing:.04em}
+
+/* hero */
+.hero{display:grid;grid-template-columns:1.78in 1fr;gap:10pt;margin-top:10pt}
+.card{background:var(--card);border:1px solid var(--line);border-radius:9pt;padding:10pt 12pt}
+.gauge{text-align:center;padding:9pt 8pt 8pt}
+.gauge svg{display:block;margin:0 auto}
+.gauge .state{font-family:InterD;font-weight:700;font-size:12pt;color:var(--st);margin-top:1pt}
+.gauge .cap{color:var(--muted);font-size:7pt;margin-top:1pt}
+.chips{margin-top:6pt;text-align:center}
+.temp{display:inline-block;border-radius:12pt;padding:3pt 9pt 3pt 7pt;font-family:Plex;font-weight:600;font-size:9pt;background:#fff;border:1px solid var(--line)}
+.temp .dot{display:inline-block;width:6pt;height:6pt;border-radius:3pt;margin-right:4pt;vertical-align:1pt}
+.temp small{font-family:Inter;font-weight:500;color:var(--muted);font-size:6.6pt;margin-left:3pt}
+.facts{display:grid;grid-template-columns:1fr 1.32fr .95fr;column-gap:13pt;row-gap:0;padding:4pt 13pt 8pt}
+.fact{padding:4.6pt 0 4.2pt;border-bottom:1px solid var(--line)}
+.fact .v{font-size:9pt;font-weight:500}
+.fact .v.mono{font-size:8.6pt}
+.facts>*{min-width:0}
+.fact .v.serial{overflow-wrap:anywhere;word-break:break-all}
+.bchw{line-height:0;margin-bottom:3pt;height:0.24in;position:relative}
+.bchw svg{display:block;position:absolute;right:0;top:0}
+.fact .v.serial.xlong{font-size:6.2pt;letter-spacing:-.02em}
+.fact .v.serial.long{font-size:7.2pt;letter-spacing:-.01em}
+.fact .s{display:block;color:var(--muted);font-size:6.6pt;font-family:Inter;font-weight:400;margin-top:.5pt}
+.pipe{color:#CBD5E1;margin:0 3pt}
+.feats{grid-column:2 / span 2;padding:4.6pt 0 0;border-bottom:1px solid var(--line)}
+.feat{display:inline-block;font-size:6.9pt;font-weight:600;color:var(--accent);background:#EBF0FF;border-radius:3pt;padding:1.5pt 5pt;margin-right:3pt}
+
+/* verdict + wear */
+.row2{display:grid;grid-template-columns:1.5fr 1fr;gap:10pt;margin-top:10pt}
+.verdict{border-left:3.2pt solid var(--st);background:#fff;padding:8pt 12pt 8pt 12pt}
+.verdict .h{font-weight:700;font-size:9.6pt;margin:2pt 0 4pt}
+.verdict ul{margin:0;padding-left:10pt}
+.verdict li{margin:.9pt 0;color:#1F2937;font-size:7.5pt}
+.verdict li::marker{color:var(--st)}
+.wear .bar{height:7pt;background:#E7EBF2;border-radius:4pt;overflow:hidden;margin:4pt 0 3pt}
+.wear .bar i{display:block;height:100%;border-radius:4pt}
+.wear .big{font-family:InterD;font-weight:700;font-size:15pt;letter-spacing:-.01em}
+.wear .big small{font-family:Inter;font-weight:500;font-size:7.2pt;color:var(--muted);margin-left:4pt;letter-spacing:0}
+.wear .meta{color:var(--muted);font-size:6.9pt}
+.wear .sep{height:5pt}
+.ctr{display:grid;grid-template-columns:1fr 1fr;gap:6pt;margin-top:4pt}
+.ctr div{background:#fff;border:1px solid var(--line);border-radius:6pt;padding:5pt 7pt}
+.ctr b{display:block;font-family:Plex;font-weight:600;font-size:12pt;line-height:1.15}
+.ctr span{font-size:6.6pt;color:var(--muted)}
+
+/* table */
+.sect{display:grid;grid-template-columns:1fr auto;align-items:end;margin:9pt 0 4pt}
+.sect h2{font-size:9.6pt;font-weight:700;margin:0;letter-spacing:-.005em}
+.sect .legend{font-size:6.6pt;color:var(--muted)}
+.legend i{display:inline-block;width:5.5pt;height:5.5pt;border-radius:3pt;margin:0 2.5pt 0 7pt;vertical-align:.3pt}
+table.attr{width:100%;border-collapse:separate;border-spacing:0;border:1px solid var(--line);border-radius:8pt;overflow:hidden}
+table.attr th{font-size:6pt;letter-spacing:.1em;text-transform:uppercase;color:var(--faint);font-weight:600;text-align:left;padding:4pt 7pt;background:#fff;border-bottom:1px solid var(--line)}
+table.attr td{padding:2.05pt 7pt;font-size:7.5pt}
+table.attr tbody tr:nth-child(even) td{background:var(--card)}
+table.attr .n{text-align:right;font-family:Plex}
+table.attr th.n{font-family:Inter}
+table.attr .id{font-family:Plex;color:var(--muted);width:24pt}
+table.attr .dotc{width:13pt;padding-right:0}
+.dot{display:inline-block;width:6pt;height:6pt;border-radius:3pt}
+.d-good{background:var(--good)}.d-caution{background:var(--caution)}.d-bad{background:var(--bad)}.d-info{background:var(--faint)}
+table.attr .raw{font-family:Plex;text-align:right;font-weight:500}
+table.attr .dec{font-family:Plex;text-align:right;color:var(--faint);font-size:7.2pt}
+tr.hl-caution td{background:#FFF6E5 !important}
+tr.hl-bad td{background:#FDECEC !important}
+tr.hl-caution td.raw{color:#B45309}
+
+/* bottom */
+.trio{display:grid;grid-template-columns:1.05fr .85fr 1.1fr;gap:10pt;margin-top:10pt}
+.trio .card{padding:7pt 10pt 6pt;background:#fff}
+.trio h3{font-size:8.4pt;font-weight:700;margin:0 0 3pt}
+.kv{display:grid;grid-template-columns:1fr auto;column-gap:6pt;font-size:7.3pt}
+.kv div{padding:1.5pt 0;border-bottom:1px dashed #EDF0F4}
+.kv .r{font-family:Plex;text-align:right}
+.st-row{display:grid;grid-template-columns:auto 1fr auto;column-gap:5pt;align-items:center;font-size:7.3pt;padding:2pt 0;border-bottom:1px dashed #EDF0F4}
+.st-row .h{font-family:Plex;color:var(--muted);font-size:7pt}
+.errbig{font-family:InterD;font-weight:700;font-size:17pt;line-height:1}
+.errbig small{font-family:Inter;font-size:7pt;font-weight:500;color:var(--muted);margin-left:3pt}
+.err{font-size:6.9pt;margin-top:4pt;color:#374151}
+.err .mono{color:var(--muted)}
+.muted{color:var(--muted)}
+
+footer{margin-top:8pt;padding-top:5pt;border-top:2.5px solid var(--line);display:grid;grid-template-columns:1fr auto;font-size:6.8pt;color:var(--muted)}
+footer b{color:var(--ink);font-weight:600}
+footer .ver{font-size:5.6pt;color:#B3BBC7;white-space:nowrap}   /* version: discreet small print, lighter and smaller than the meta line */
+/* density levels: the generator steps these up until the report fits one page */
+.d1 table.attr td{padding-top:1.5pt;padding-bottom:1.5pt}
+.d1 .verdict li{margin:.4pt 0}
+.d2 table.attr td{padding-top:1.1pt;padding-bottom:1.1pt;font-size:7.2pt}
+.d2 .verdict li{margin:.2pt 0;font-size:7.3pt}
+.d2 .hero,.d2 .row2,.d2 .trio{margin-top:8pt}
+.d2 .fact{padding:3.6pt 0 3.3pt}
+.d3 table.attr td{padding-top:.6pt;padding-bottom:.6pt;font-size:6.9pt}
+.d3 .verdict li{margin:0;font-size:7pt}
+.d3 .hero,.d3 .row2,.d3 .trio{margin-top:7pt}
+.d3 .fact{padding:3pt 0 2.6pt}
+.d3 .kv div,.d3 .st-row{padding:1pt 0}
+
+/* ===== Variant A + B: bigger health pie ===== */
+.vA .hero,.vB .hero{grid-template-columns:2.12in 1fr}
+.vA .gauge,.vB .gauge{padding:9pt 6pt 8pt}
+.vA .gauge .state{margin-top:3pt}
+.vA .facts,.vB .facts{align-content:space-evenly;padding-top:2pt;padding-bottom:4pt}
+
+/* ===== Variant B upgrades ===== */
+.vB .rule{height:3pt;border-radius:2pt;background:linear-gradient(90deg,#2F54EB 0%,#2F54EB 22%,rgba(47,84,235,.12) 70%,rgba(47,84,235,0) 100%);margin-bottom:6pt}
+.vB h1{font-size:21pt}
+.vB .hdr .top .eyebrow{letter-spacing:.2em}
+.vB .status-pill{padding:2.5pt 9pt 2.5pt 7pt}
+.vB .status-pill .ic{vertical-align:-1.5pt;margin-right:3pt}
+.ttl{font-size:7.6pt;font-weight:700;color:var(--ink);letter-spacing:.01em;margin-bottom:3pt}
+.ttl .ic{vertical-align:-1.3pt;margin-right:4.5pt}
+.vB .fact .lbl{color:#8A97AB}
+.vB .gauge .state{font-size:13pt;margin-top:1pt}
+.vB .gauge .cap{font-size:6.8pt}
+.tg{margin:8pt 8pt 0;text-align:left;background:#fff;border:1px solid var(--line);border-radius:7pt;padding:5pt 8pt 6pt}
+.tg .row{display:grid;grid-template-columns:auto 1fr;align-items:baseline}
+.tg .t{font-family:Plex;font-weight:600;font-size:11pt;line-height:1.1}
+.tg .t small{font-size:7pt;color:var(--muted);font-weight:500;margin-left:1pt}
+.tg .m{text-align:right;font-size:6.4pt;color:var(--muted)}
+.tg .track{position:relative;height:5pt;border-radius:3pt;background:linear-gradient(90deg,#DDF3E4 0%,#DDF3E4 70%,#FCEBC9 70%,#FCEBC9 85%,#FAD4D4 85%,#FAD4D4 100%);margin-top:4pt}
+.tg .fill{position:absolute;left:0;top:0;height:5pt;border-radius:3pt}
+.tg .mk{position:absolute;top:-1.6pt;width:1.3pt;height:8.2pt;background:#334155;border-radius:1pt}
+.tg .scale{display:grid;grid-template-columns:1fr 1fr;font-size:5.8pt;color:var(--faint);margin-top:1.6pt;font-family:Plex}
+.tg .scale span+span{text-align:right}
+.vB .verdict{background:{{ tint }};border:1px solid var(--line);border-left:3.2pt solid var(--st);padding:9pt 12pt 8pt 11pt}
+.vhead{display:grid;grid-template-columns:auto 1fr;column-gap:7pt;align-items:center;margin:1pt 0 5pt}
+.vbadge{width:17pt;height:17pt;border-radius:9pt;background:var(--st);text-align:center;padding-top:3.4pt}
+.vbadge .ic{display:inline-block}
+.vB .row2{grid-template-columns:1.78fr 1fr}
+.vB .verdict .h{font-size:10.2pt;margin:0;letter-spacing:-.01em;line-height:1.2}
+.vB .verdict .eb{font-size:6pt;letter-spacing:.14em;text-transform:uppercase;color:var(--st);font-weight:700}
+.vB .verdict li{color:#273244}
+.vB .sect h2 .ic{vertical-align:-1.4pt;margin-right:5pt}
+.vB .trio h3 .ic{vertical-align:-1.3pt;margin-right:4.5pt}
+.vB table.attr th{background:#FAFBFD}
+.vB footer .mark{display:inline-block;width:5pt;height:5pt;background:var(--accent);border-radius:1.2pt;margin-right:4pt;vertical-align:.4pt}
+
+.tdot{display:inline-block;width:6pt;height:6pt;border-radius:3pt;margin-right:4pt;vertical-align:.6pt}
+.vB .tg{margin:1pt 0 0;padding:0;border:0;background:none}
+.vB .tg .t{font-size:9.6pt}
+.vB .tg .track{margin-top:2.5pt}
+.vB .ctr div{padding:4pt 7pt}
+.vB .ctr{gap:5pt}
+.d4 table.attr td{padding-top:.6pt;padding-bottom:.6pt;font-size:6.9pt}
+.d4 .verdict li{margin:0;font-size:7pt}
+.d4 .hero,.d4 .row2,.d4 .trio{margin-top:6pt}
+.d4 .fact{padding:2.6pt 0 2.3pt}
+.d4 .kv div,.d4 .st-row{padding:.7pt 0}
+.d4 .sect{margin:6pt 0 3pt}
+.d4 .hdr{padding-bottom:6pt}
+.d4 .trio .card{padding:6pt 10pt 4pt}
+.d4 footer{margin-top:6pt}
+/* footer QR: hangs below the words, outside the flow, so nothing above it moves.
+   The page is shifted up 0.14in (top margin 0.40 -> 0.26in, just inside the 0.25in printer-safe line) and the
+   bottom margin grows by the same amount, so the content area and density choice are unchanged. */
+@page{margin-top:0.25in;margin-bottom:0.47in}
+.vB footer{margin-top:2pt;padding-top:2.5pt}
+.vB.d4 footer{margin-top:2pt}
+.vB footer .fr{position:relative;text-align:center}
+.vB footer .path{font-weight:400;color:var(--muted)}
+.vB footer .qr{position:absolute;left:0;right:0;top:100%;margin-top:2.6pt;text-align:center;line-height:0}
+.vB footer .qr svg{display:block;margin:0 auto}
+/* WeasyPrint 62 compatibility (Debian trixie): no flex gap, simpler grids */
+.sample{margin-left:7pt}
+table.ctrt{width:calc(100% + 10pt);border-collapse:separate;border-spacing:5pt;margin:-1pt -5pt -5pt -5pt;table-layout:fixed}
+table.ctrt td{background:#fff;border:1px solid var(--line);border-radius:6pt;padding:4pt 7pt;vertical-align:top}
+table.ctrt b{display:block;font-family:Plex;font-weight:600;font-size:12pt;line-height:1.15}
+table.ctrt span{font-size:6.4pt;color:var(--muted);white-space:nowrap}
+/* device statistics: one flex row per value (labels never wrap), compact enough for ~8 rows inside the card */
+.dsl{font-size:7pt;line-height:1.3}
+.dsr{position:relative;white-space:nowrap;padding:1.2pt 0;border-bottom:1px dashed #EDF0F4}
+.dsr .r{position:absolute;right:0;font-family:Plex;padding-left:6pt}
+.d3 .dsr{padding:.8pt 0}
+.d4 .dsr{padding:.5pt 0}
+.err{white-space:nowrap}
+{% if many %}
+/* many SMART attributes (18+ rows): compact top section only (gauge card, media health) */
+.many .gauge{padding:5pt 6pt 4pt}
+.many .gauge svg{width:1.2in;height:1.2in}
+.many .gauge .state{font-size:11pt;margin-top:0}
+.many .gauge .cap{font-size:6.5pt;margin-top:0}
+.many table.ctrt{border-spacing:4pt;margin:-2pt -4pt -4pt -4pt;width:calc(100% + 8pt)}
+.many table.ctrt td{padding:2pt 6pt}
+.many table.ctrt b{font-size:10pt;line-height:1.1}
+{% endif %}
+/* footer (owner's mockup): QR beside the brand text, flush right, top level with the text, hanging below the line */
+.vB footer{display:block}
+.vB footer>div:first-child{float:left}
+.vB footer .fr{float:right;padding-right:34.4pt;white-space:nowrap}
+.vB footer::after{content:"";display:block;clear:both}   /* QR 0.38in (27.4pt) + 7pt gap; plain length, older WeasyPrint ignores calc() here */
+.vB footer .qr{left:auto;right:0;top:1.7pt;margin-top:0}
+</style></head><body class="d{{ density }} v{{ variant }}{% if many %} many{% endif %}">
+{% if variant=='B' %}<div class="rule"></div>{% endif %}
+
+<div class="hdr">
+ <div>
+  <div class="top"><span class="eyebrow">Drive health report</span>{% if sample %}<span class="sample">SAMPLE DATA</span>{% endif %}</div>
+  <h1>{{ model }}</h1>
+    <div class="tags">{% if family %}<span class="fam">{{ family }}</span>{% endif %}{% for t in tags if t %}<span class="tag{% if loop.index==3 %} mono{% endif %}">{{ t }}</span>{% endfor %}</div>
+ </div>
+ <div class="brand">
+  {% if serial_bc %}<div class="bchw">{{ serial_bc }}</div>{% endif %}<div class="wm">Somerled<span>.</span>Design</div>
+  <div class="sub">{{ date }}</div>
+  <div class="status-pill">{% if variant=='B' %}{{ icon({"good":"tick","caution":"bang","bad":"x"}[status], "#fff", 9) }}{% endif %}{{ label|upper }}</div>
+ </div>
+</div>
+
+<div class="hero">
+ <div class="card gauge">
+  {{ ring }}
+  <div class="state">{{ label }}</div>
+  <div class="cap">{% if is_ssd and wear is not none %}Health · life remaining{% else %}Health status · SMART {{ 'passed' if smart_passed else ('unreadable' if unreadable else 'FAILED') }}{% endif %}</div>
+ </div>
+ <div class="card facts">
+  {% for k,v,m in facts %}{% if k=='Temperature' %}<div class="fact tfact"><div class="lbl">Temperature</div>{% if variant=='B' %}<div class="tg">
+   <div class="row"><div class="t">{{ temp if temp is not none else "—" }}<small>°C</small></div><div class="m">{% if tmax %}peak {{ tmax }} °C{% endif %}</div></div>
+   <div class="track"><div class="fill" style="width:{{ tpct }}%;background:{{ col[tlvl] }}"></div>{% if tmaxpct %}<div class="mk" style="left:{{ tmaxpct - 0.6 }}%"></div>{% endif %}</div>
+   <div class="scale"><span>0</span><span>{{ tscale }} °C rated</span></div>
+  </div>{% else %}<div class="v mono"><span class="tdot d-{{ tlvl }}"></span>{% if temp is not none %}{{ temp }} °C{% else %}—{% endif %}{% if tmax %}<span class="s">lifetime max {{ tmax }} °C</span>{% endif %}</div>{% endif %}</div>{% else %}<div class="fact"><div class="lbl">{{ k }}</div><div class="v{% if m %} mono{% endif %}{% if k=='Serial number' %} serial{% if v|length > 20 %} xlong{% elif v|length > 12 %} long{% endif %}{% endif %}">{{ v|replace('  |  ','<span class="pipe">|</span>') }}{% if k=='Power-on hours' and poh_sub %}<span class="s">{{ poh_sub }}</span>{% endif %}</div></div>{% endif %}{% endfor %}
+  <div class="feats"><div class="lbl">Features</div>{% for f in feats %}<span class="feat">{{ f }}</span>{% endfor %}</div>
+ </div>
+</div>
+
+<div class="row2">
+ <div class="card verdict">
+  {% if variant=='B' %}<div class="vhead"><div class="vbadge">{{ icon({"good":"tick","caution":"bang","bad":"x"}[status], "#fff", 10) }}</div><div><div class="eb">Verdict · {{ label }}</div><div class="h">{{ head }}</div></div></div>
+  {% else %}<div class="lbl">Verdict</div>
+  <div class="h">{{ head }}</div>{% endif %}
+  <ul>{% for v in verdict %}<li>{{ v }}</li>{% endfor %}</ul>
+ </div>
+ <div class="card wear">
+ {% if is_ssd and wear is not none %}
+  {{ ttl('battery','Life remaining') }}
+  <div class="big">{{ wear }}%<small>wear leveling</small></div>
+  <div class="bar"><i style="width:{{ wear }}%;background:var(--st)"></i></div>
+  {% if endurance %}<div class="sep"></div>
+  {% if variant=='B' %}<div class="lbl">Endurance used</div>{% else %}<div class="lbl">Endurance used</div>{% endif %}
+  <div class="big">{{ '%.1f'|format(endurance.used) }} TB<small>of {{ '{:,}'.format(endurance.rated) }} TB rated</small></div>
+  <div class="bar"><i style="width:{{ [endurance.pct,1.2]|max }}%;background:var(--accent)"></i></div>
+  <div class="meta">{{ '%.1f'|format(endurance.pct) }}% of the manufacturer's write rating</div>{% endif %}
+ {% else %}
+  {{ ttl('disk','Media health') }}
+  <table class="ctrt"><tr><td>{% if unreadable %}<b>—</b>{% else %}<b style="color:{{ col.caution if realloc else col.good }}">{{ '{:,}'.format(realloc) }}</b>{% endif %}<span>Reallocated sectors</span></td><td>{% if unreadable %}<b>—</b>{% else %}<b style="color:{{ col.caution if pending else col.good }}">{{ pending }}</b>{% endif %}<span>Pending sectors</span></td></tr><tr><td>{% if unreadable %}<b>—</b>{% else %}<b style="color:{{ col.caution if unc else col.good }}">{{ unc }}</b>{% endif %}<span>Uncorrectable</span></td><td><b>{{ reallocev if reallocev is not none else '—' }}</b><span>Reallocation events</span></td></tr></table>
+ {% endif %}
+ </div>
+</div>
+
+<div class="sect"><h2>{% if variant=='B' %}{{ icon('list','#2F54EB',11) }}{% endif %}S.M.A.R.T. attributes</h2>
+ <div class="legend"><i class="d-good"></i>Good<i class="d-caution"></i>Caution<i class="d-bad"></i>Bad</div></div>
+<table class="attr">
+ <thead><tr><th class="dotc"></th><th>ID</th><th>Attribute</th><th class="n">Current</th><th class="n">Worst</th><th class="n">Threshold</th><th class="n">Raw (hex)</th><th class="n">Raw (dec)</th></tr></thead>
+ <tbody>{% for r in rows %}<tr class="{% if r.lvl!='good' %}hl-{{ r.lvl }}{% endif %}"><td class="dotc"><span class="dot d-{{ r.lvl }}"></span></td><td class="id">{{ r.id }}</td><td>{{ r.name }}</td><td class="n">{{ r.cur }}</td><td class="n">{{ r.worst }}</td><td class="n">{{ r.thr }}</td><td class="raw">{{ r.rawhex }}</td><td class="dec">{{ r.rawdec }}</td></tr>{% endfor %}</tbody>
+</table>
+
+<div class="trio">
+ <div class="card">
+  <h3>{% if variant=='B' %}{{ icon('check') }}{% endif %}Self-test log</h3>
+  {% for t in st %}<div class="st-row"><span class="dot d-{{ t.lvl }}"></span><span>{{ t.type }} · {{ t.status }}</span><span class="h">{{ t.hours }} h</span></div>{% else %}<div class="muted">No self-tests logged.</div>{% endfor %}
+ </div>
+ <div class="card">
+  <h3>{% if variant=='B' %}{{ icon('alert') }}{% endif %}Error log</h3>
+  {% if unreadable %}<div class="errbig">—<small>not readable</small></div>{% else %}<div class="errbig" style="color:{{ col.good if err_count==0 else col.caution }}">{{ err_count }}<small>{{ 'errors logged' if err_count!=1 else 'error logged' }}</small></div>{% endif %}
+  {% if errs %}{% for e in errs %}<div class="err"><span class="mono">{{ e.hours }} h</span> · {{ e.desc }}</div>{% endfor %}
+  {% else %}<div class="err muted">{{ 'Could not be read from the drive.' if unreadable else 'The drive&#39;s ATA error log is empty.' }}</div>{% endif %}
+ </div>
+ <div class="card">
+  <h3>{% if variant=='B' %}{{ icon('bars') }}{% endif %}Device statistics</h3>
+  <div class="dsl">{% for s in ds %}<div class="dsr"><span class="r">{{ s.v }}</span><span class="k">{{ s.k }}</span></div>{% endfor %}</div>
+ </div>
+</div>
+
+<footer>
+ <div><b>{{ date }}</b> · Host <b>{{ host }}</b> · Dock bay <b>{{ bay }}</b> · {{ devname }} · smartctl {{ smartctl }}{% if version %}<span class="ver"> · DriveReport {{ version }}</span>{% endif %}</div>
+ {% if variant=='B' %}<div class="fr"><div><span class="mark"></span><b>Somerled.Design/</b><span class="path">DriveReport</span></div><div class="qr">{{ qr }}</div></div>{% else %}<div><b>Somerled.Design</b> drive report</div>{% endif %}
+</footer>
+</body></html>

@@ -1,0 +1,144 @@
+drivereport (1.0.10-1) stable; urgency=medium
+
+  * The report footer now prints the DriveReport version as small, light-grey
+    print at the end of the meta line. Nothing else on the page moves.
+
+ -- Somerled.Design <support@somerled.design>  Tue, 15 Dec 2026 02:20:00 -0500
+
+drivereport (1.0.9-1) stable; urgency=medium
+
+  * Serial number tile prints the full serial as text (the header barcode is
+    unchanged).
+  * Report file names no longer get a -2/-3 suffix: one report per drive per
+    day, and a same-day rescan replaces it in the local spool. The Dropbox and
+    rsync push still skips names that already exist.
+
+ -- Somerled.Design <support@somerled.design>  Tue, 15 Dec 2026 02:10:00 -0500
+
+drivereport (1.0.8-1) stable; urgency=medium
+
+  * Fix: Device statistics card overflowed onto the footer on the station
+    (WeasyPrint 62): rows are now single-line flex-free blocks (labels never
+    wrap, 7 pt, tighter padding), so up to about 8 rows fit inside the card.
+  * Fix: footer brand text and QR laid out with floats instead of a grid, so
+    the QR stays flush right beside "Somerled.Design/DriveReport" on older
+    WeasyPrint too (calc() padding was ignored there).
+  * New layout guard test (tests/layout-guard.py) and sim 21 with real HC550
+    data: fails if the report is not one page, text spills out of a card,
+    anything reaches into the footer, or footer text sits under the QR.
+
+ -- Somerled.Design <support@somerled.design>  Tue, 15 Dec 2026 01:56:00 -0500
+
+drivereport (1.0.7-1) stable; urgency=medium
+
+  * Header serial barcode is 1 in wider (every module enlarged equally, still
+    valid Code 128 with quiet zones), right-aligned above the Somerled.Design
+    name and floating so the model name and tags never wrap.
+  * Footer: thicker rule (2.5 px). The QR code now sits beside
+    "Somerled.Design/DriveReport", flush with the right margin, its top level
+    with the text; the date/host line stays left-justified.
+
+ -- Somerled.Design <support@somerled.design>  Tue, 15 Dec 2026 01:40:00 -0500
+
+drivereport (1.0.6-1) stable; urgency=medium
+
+  * Drives reporting 18 or more SMART attribute rows (e.g. WD Ultrastar
+    HC550, 22 rows) get a compact top section so the report stays on one
+    page: smaller health ring (1.79 in to 1.2 in), tighter gauge card
+    padding and text, and smaller media-health tiles. Reports with fewer
+    attributes render exactly as in 1.0.5.
+
+ -- Somerled.Design <support@somerled.design>  Tue, 15 Dec 2026 01:15:00 -0500
+
+drivereport (1.0.5-1) stable; urgency=medium
+
+  * SERIAL_DISPLAY=full: the serial number is no longer printed as text.
+    It is shown only as one horizontal Code 128 barcode in the header,
+    above the Somerled.Design name, at 0.29 mm modules. The left-margin
+    barcode and the small facts-card barcode are gone; the facts card
+    reads "Barcode in header". Masked mode is unchanged.
+
+ -- Somerled.Design <support@somerled.design>  Tue, 15 Dec 2026 01:00:00 -0500
+
+drivereport (1.0.4-1) stable; urgency=medium
+
+  * The serial barcode is now also printed in the left page margin, turned
+    90 degrees, starting level with the Pass/Warn/Fail pill: about twice the
+    bar width (0.29 mm modules) and about twice as tall (0.40 in), so it scans from a 300 dpi
+    page. The small copy under the serial text stays.
+
+ -- Somerled.Design <support@somerled.design>  Tue, 15 Dec 2026 00:35:00 -0500
+
+drivereport (1.0.3-1) stable; urgency=medium
+
+  * New SERIAL_DISPLAY=full|masked: the report can print the whole serial
+    number. Long serials wrap in a smaller font instead of being clipped.
+    File names still use only the last 4 characters. MASK_SERIAL is kept
+    as a legacy switch for when SERIAL_DISPLAY is empty.
+  * With SERIAL_DISPLAY=full the report also carries a Code 128 barcode of
+    the serial under the serial text (built-in SVG encoder, no new
+    dependency). Masked serials get no barcode.
+  * Simulations 17 (empty bay), 18 (SMART 197/198 above 0 = FAIL), 19/20
+    (HGST HUS724040ALA640 4 TB 3.5-inch, full and masked serial).
+
+ -- Somerled.Design <support@somerled.design>  Tue, 15 Dec 2026 00:20:00 -0500
+
+drivereport (1.0.2-1) stable; urgency=medium
+
+  * Default DOCK_USB_IDS is now "174c:55aa 152d:0562": the SABRENT EC-CH2B
+    on the station enumerates with an ASMedia bridge (174c:55aa), not the JMicron
+    JMS562 assumed earlier. The packaged udev rule matches both.
+  * Man pages, sample conf and README updated to match.
+  * Bad drives (found on the first real run, two drives the owner had marked bad):
+    - A drive that cannot be read (I/O errors, no SMART answer) now still gets
+      a full one-page report with a FAIL verdict, is pushed, and is in the
+      alert. Before, it got no PDF and no alert at all.
+    - Verdicts read Pass / Warn / Fail on the report; alerts and texts lead
+      with PASS / WARN / FAIL per bay and the worst verdict in the title.
+    - Every external command is time-boxed with a process-group kill, and a
+      process stuck in the kernel is abandoned rather than waited for, so a
+      drive that stops answering mid-test cannot hang the coordinator.
+      New DISK_TIMEOUT (900 s) stops retries on a disk that never answers.
+    - Eject flushes only the disk's own buffers (no global sync), and a drive
+      that refuses to spin down is still detached; the refusal is logged and
+      recorded as spun_down=false in last.json.
+    - The verdict now also reads the kernel log for the disk during its job:
+      a medium / unrecovered read error makes it FAIL even when SMART says
+      PASSED; other I/O errors make a clean drive WARN. The errors are listed
+      in the report's verdict.
+    - SMART 197 (pending) or 198 (offline uncorrectable) above 0 is now FAIL,
+      not Caution.
+    - An empty bay (the bridge shows a LUN with no medium) is ignored instead
+      of being retried and ejected.
+  * New simulations: unreadable drive (13), hung drive (14), SMART-clean drive
+    with a kernel medium error (15), transport I/O errors only (16), empty bay (17).
+
+ -- Somerled.Design <support@somerled.design>  Mon, 14 Dec 2026 23:50:00 -0500
+
+drivereport (1.0.1-1) stable; urgency=medium
+
+  * Notifications: NOTIFY_TYPE takes a list (e.g. "ha email").
+  * New email notifier: one short SMS-sized line (under 140 characters),
+    no attachment, to NOTIFY_EMAIL_TO from NOTIFY_EMAIL_FROM; works with
+    carrier email-to-text gateways.
+  * Mail is always handed to sendmail/msmtp with an explicit -f sender,
+    for alerts and for the email report destination.
+  * drivereport-ctl test-notify; setup --notify-email-to/--notify-email-from.
+
+ -- Somerled.Design <support@somerled.design>  Mon, 14 Dec 2026 22:10:00 -0500
+
+drivereport (1.0.0-2) stable; urgency=medium
+
+  * License the project under GPL-3.0-or-later (full text in LICENSE,
+    SPDX headers in every source file, script and man page).
+
+ -- Somerled.Design <support@somerled.design>  Mon, 14 Dec 2026 21:35:00 -0500
+
+drivereport (1.0.0-1) stable; urgency=medium
+
+  * First packaged release: dock coordinator with two-bay settle window,
+    read-only SMART collection, one-page PDF report, spin-down and detach,
+    universal delivery (folder, share, SMB, SSH, rclone, e-mail) with retry
+    outbox and timer, ask-once setup, man pages.
+
+ -- Somerled.Design <support@somerled.design>  Mon, 14 Dec 2026 21:00:00 -0500

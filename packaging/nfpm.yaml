@@ -1,0 +1,140 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Somerled.Design
+# One package description for every distro: nfpm package -f packaging/nfpm.yaml -p deb|rpm|archlinux
+# Run "make stage" first (it fills .stage/ with the FHS tree); "make packages" does both.
+name: drivereport
+arch: all
+platform: linux
+version: ${VERSION}
+release: 1
+section: admin
+priority: optional
+maintainer: Somerled.Design <support@somerled.design>
+vendor: Somerled.Design
+homepage: https://somerled.design/DriveReport
+license: GPL-3.0-or-later
+description: |-
+  automatic one-page health reports for disks in a USB dock
+  DriveReport turns a USB drive dock into a hands-off disk test station.
+  Slide a disk in and it collects SMART data read-only, renders a one-page
+  PDF health report, spins the disk down and detaches it, then delivers the
+  PDF to a folder, share, SSH host, rclone cloud remote or e-mail address.
+  It never mounts or writes to the disks it tests and never touches the
+  host's own disks.
+
+contents:
+  - src: .stage/usr/lib/drivereport
+    dst: /usr/lib/drivereport
+    type: tree
+  - src: ../lib/drivereport/drivereport-ctl
+    dst: /usr/bin/drivereport-ctl
+    type: symlink
+  - src: .stage/usr/lib/systemd/system/drivereport.service
+    dst: /usr/lib/systemd/system/drivereport.service
+  - src: .stage/usr/lib/systemd/system/drivereport-push.service
+    dst: /usr/lib/systemd/system/drivereport-push.service
+  - src: .stage/usr/lib/systemd/system/drivereport-push.timer
+    dst: /usr/lib/systemd/system/drivereport-push.timer
+  - src: .stage/usr/lib/udev/rules.d/90-drivereport.rules
+    dst: /usr/lib/udev/rules.d/90-drivereport.rules
+  - src: .stage/usr/share/man/man5/drivereport.conf.5.gz
+    dst: /usr/share/man/man5/drivereport.conf.5.gz
+  - src: .stage/usr/share/man/man8/drivereport.8.gz
+    dst: /usr/share/man/man8/drivereport.8.gz
+  - src: .stage/usr/share/man/man8/drivereport-ctl.8.gz
+    dst: /usr/share/man/man8/drivereport-ctl.8.gz
+  - src: .stage/usr/share/doc/drivereport/README.md
+    dst: /usr/share/doc/drivereport/README.md
+  - src: .stage/etc/drivereport.conf
+    dst: /etc/drivereport.conf
+    type: config|noreplace
+    file_info:
+      mode: 0644
+  - src: .stage/deb/copyright
+    dst: /usr/share/doc/drivereport/copyright
+    packager: deb
+  - src: .stage/deb/changelog.gz
+    dst: /usr/share/doc/drivereport/changelog.Debian.gz
+    packager: deb
+  - src: .stage/arch/LICENSE
+    dst: /usr/share/licenses/drivereport/LICENSE
+    packager: archlinux
+  - src: packaging/debian/lintian-overrides
+    dst: /usr/share/lintian/overrides/drivereport
+    packager: deb
+  - src: .stage/arch/LICENSE
+    dst: /usr/share/licenses/drivereport/LICENSE
+    packager: rpm
+    type: license
+
+overrides:
+  deb:
+    depends:
+      - python3
+      - weasyprint (>= 62)
+      - python3-jinja2
+      - python3-qrcode
+      - smartmontools
+      - hdparm
+      - udev
+      - systemd
+    recommends:
+      - rclone
+    suggests:
+      - smbclient
+      - rsync
+      - openssh-client
+      - default-mta | mail-transport-agent
+    scripts:
+      postinstall: packaging/scripts/deb/postinst
+      preremove: packaging/scripts/deb/prerm
+      postremove: packaging/scripts/deb/postrm
+  rpm:
+    depends:
+      - python3
+      - python3-weasyprint >= 62
+      - python3-jinja2
+      - python3-qrcode
+      - smartmontools
+      - hdparm
+      - util-linux
+      - systemd-udev
+      - systemd
+    recommends:
+      - rclone
+    suggests:
+      - samba-client
+      - rsync
+      - openssh-clients
+    scripts:
+      postinstall: packaging/scripts/common/postinstall.sh
+      preremove: packaging/scripts/common/preremove.sh
+      postremove: packaging/scripts/common/postremove.sh
+  archlinux:
+    depends:
+      - python
+      - python-weasyprint
+      - python-jinja
+      - python-qrcode
+      - smartmontools
+      - hdparm
+      - util-linux
+      - systemd
+    suggests:
+      - "rclone: deliver reports to cloud storage"
+      - "smbclient: deliver to SMB shares"
+      - "rsync: deliver over SSH"
+    scripts:
+      postinstall: packaging/scripts/common/postinstall.sh
+      preremove: packaging/scripts/common/preremove.sh
+      postremove: packaging/scripts/common/postremove.sh
+
+archlinux:
+  packager: Somerled.Design <support@somerled.design>
+  scripts:
+    postupgrade: packaging/scripts/common/postinstall.sh
+
+rpm:
+  group: Applications/System
+  summary: Automatic one-page health reports for disks in a USB dock
+

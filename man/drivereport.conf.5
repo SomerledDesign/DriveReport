@@ -1,0 +1,195 @@
+.\" SPDX-License-Identifier: GPL-3.0-or-later
+.\" Copyright (C) 2026 Somerled.Design
+.TH DRIVEREPORT.CONF 5 "2026-12-14" "drivereport @VERSION@" "File Formats"
+.SH NAME
+drivereport.conf \- configuration of the DriveReport disk report station
+.SH SYNOPSIS
+.I /etc/drivereport.conf
+.SH DESCRIPTION
+Shell\-style
+.IB KEY = "value"
+lines; blank lines and lines starting with
+.B #
+are ignored.
+A missing key takes the default shown below.
+The file is a package configuration file: upgrades keep your values.
+.B "drivereport\-ctl setup"
+edits the delivery and notification keys and backs the file up first.
+Secrets never go here; they live in files under
+.I /etc/drivereport/
+with mode 600.
+.SH OPTIONS
+.SS Dock and batch
+.TP
+.B DOCK_USB_IDS
+Default: \fI174c:55aa 152d:0562\fP.
+Space\-separated USB vendor:product IDs of the dock's bridge (default: the ASMedia bridge 174c:55aa that the SABRENT EC\-CH2B reports, plus the JMicron JMS562 152d:0562 used by other dual\-bay docks). Check with \fBlsusb\fP. Run \fBdrivereport\-ctl install\-rule\fP after changing it.
+.TP
+.B DOCK_USB_PATHS
+Default: empty.
+Optional USB port path(s) the dock must be plugged into, for example \fI2\-1\fP (see \fBudevadm info \-a\fP). Empty means any port.
+.TP
+.B BAY_MAP
+Default: empty.
+Optional bay names: \fIusbdev\fP:\fIlun\fP:\fIBAY\fP (one bridge, several LUNs) or \fIusbdev\fP:\fIBAY\fP (one bridge per bay). By default LUN 0/1 become A/B, else ordered by USB port.
+.TP
+.B BAYS
+Default: \fI2\fP.
+Number of bays. The settle window closes early when this many disks are present.
+.TP
+.B BATCH_WINDOW
+Default: \fI45\fP.
+Seconds to wait after the first disk for more disks.
+.TP
+.B SETTLE
+Default: \fI5\fP.
+Seconds to let a new disk settle before touching it.
+.TP
+.B REAPPEAR_WAIT
+Default: \fI30\fP.
+Seconds to wait for a disk that dropped off the bus (shared bay power).
+.TP
+.B RETRIES
+Default: \fI3\fP.
+Attempts per disk.
+.TP
+.B DISK_TIMEOUT
+Default: \fI900\fP.
+Seconds after which a disk that has not answered gets no further retries. Every external command is time\-boxed, so a drive that stops responding mid\-test cannot hang the coordinator. A disk that cannot be read still gets a full report with a \fBFail\fP verdict, an alert, and the normal spin\-down and eject.
+.TP
+.B IDLE_EXIT
+Default: \fI60\fP.
+Idle seconds after which the coordinator exits; udev starts it again.
+.TP
+.B EJECT
+Default: \fI1\fP.
+1: spin down and detach disks after the batch. 0: leave them.
+.TP
+.B SERIAL_DISPLAY
+Default: \fImasked\fP (sample configuration).
+\fBfull\fP shows the whole serial number only as one Code 128 barcode right-aligned in the report header, above the Somerled.Design name (modules sized so the symbol is 1 in wider than at 0.29 mm, about 0.47 mm for an 8-character serial), with no serial text (a serial that cannot be barcoded is printed as text instead); \fBmasked\fP prints only the first 4 characters. File names always use only the last 4 characters. When empty, \fBMASK_SERIAL\fP decides.
+.TP
+.B MASK_SERIAL
+Default: \fI1\fP.
+Legacy switch, used only when \fBSERIAL_DISPLAY\fP is empty. 1: print the serial masked on the report.
+.TP
+.B HOST
+Default: \fI(hostname)\fP.
+Host name printed on reports. Empty means the machine's host name.
+.TP
+.B DENY_SERIALS
+Default: empty.
+Space\-separated ID_SERIAL values of this host's own disks, never processed. Filled by \fBdrivereport\-ctl deny\-local\fP. The disks recorded at install in \fI/var/lib/drivereport/deny\-local.auto\fP are always added.
+.SS Paths
+.TP
+.B STATE_DIR
+Default: \fI/var/lib/drivereport\fP.
+Reports, raw data, outbox and state.
+.TP
+.B RUN_DIR
+Default: \fI/run/drivereport\fP.
+Trigger queue and locks.
+.TP
+.B LOG_FILE
+Default: \fI/var/log/drivereport.log\fP.
+Log file.
+.TP
+.B APP_DIR
+Default: \fI/usr/lib/drivereport\fP.
+Program directory.
+.SS Delivery
+.TP
+.B DEST_TYPE
+Default: \fIlocal\fP.
+Where reports go: \fBlocal\fP, \fBshare\fP (mounted SMB/NFS folder, checked with \fBfindmnt\fP), \fBsmb\fP (smbclient), \fBssh\fP (rsync), \fBrclone\fP or \fBemail\fP. Set with \fBdrivereport\-ctl setup\fP.
+.TP
+.B DEST_TARGET
+Default: empty.
+Folder, \fI//server/share/folder\fP, \fIuser@host:/folder\fP, \fIremote:folder\fP or e\-mail address, matching \fBDEST_TYPE\fP. Empty with \fBlocal\fP: reports stay in \fISTATE_DIR\fP/reports only. Existing files at the destination are never overwritten.
+.TP
+.B RCLONE_CONFIG
+Default: \fI/root/.config/rclone/rclone.conf\fP.
+rclone configuration file (kept at mode 600).
+.TP
+.B SMB_CREDENTIALS
+Default: \fI/etc/drivereport/smb.cred\fP.
+smbclient credentials file (username=, password= lines; mode 600).
+.TP
+.B SSH_OPTS
+Default: \fI\-o BatchMode=yes \-o ConnectTimeout=15\fP.
+Options for ssh and rsync. Key\-based login must already work.
+.TP
+.B MAIL_FROM
+Default: empty.
+Sender (envelope \fB\-f\fP and From) for the \fBemail\fP destination; empty means drivereport@\fIHOST\fP.
+.TP
+.B PUSH_TIMEOUT
+Default: \fI600\fP.
+Seconds allowed for one delivery.
+.SS Notification
+.TP
+.B NOTIFY_TYPE
+Default: \fInone\fP.
+Notifications after delivery: \fBnone\fP, or a space\-separated list of \fBha\fP, \fBntfy\fP and \fBemail\fP, for example \fI"ha email"\fP. Every notifier in the list is tried.
+.TP
+.B NOTIFY_EMAIL_TO
+Default: empty.
+Recipient of the \fBemail\fP notifier: one plain\-text line under 140 characters, no attachment, for example \fIDriveReport: WDC WD40EFRX 4TB done, safe to remove (bay B)\fP. Works with carrier email\-to\-text addresses.
+.TP
+.B NOTIFY_EMAIL_FROM
+Default: empty.
+Sender (envelope \fB\-f\fP and From) of the \fBemail\fP notifier; empty means \fBMAIL_FROM\fP, else drivereport@\fIHOST\fP. The local MTA must be allowed to relay for it.
+.TP
+.B NTFY_URL
+Default: \fIhttps://ntfy.sh\fP.
+ntfy server.
+.TP
+.B NTFY_TOPIC
+Default: empty.
+ntfy topic; choose one that is hard to guess.
+.TP
+.B NTFY_TOKEN_FILE
+Default: \fI/etc/drivereport/ntfy_token\fP.
+Optional ntfy access token file.
+.TP
+.B HA_URL
+Default: \fIhttp://homeassistant.local:8123\fP.
+Home Assistant base URL.
+.TP
+.B HA_TOKEN_FILE
+Default: \fI/etc/drivereport/ha_token\fP.
+Home Assistant long\-lived token file (mode 600). The token is never kept in drivereport.conf.
+.TP
+.B HA_NOTIFY_SERVICE
+Default: empty.
+Service to call, for example \fInotify/mobile_app_phone\fP. Empty: the first mobile_app notifier, else persistent_notification/create.
+.SH FILES
+.TP
+.I /etc/drivereport.conf
+This file.
+.TP
+.I /etc/drivereport/
+Secret files.
+.TP
+.I /var/lib/drivereport/deny\-local.auto
+Own disks recorded at install.
+.SH EXAMPLES
+.EX
+DOCK_USB_IDS="174c:55aa"
+BAYS=2
+BATCH_WINDOW=45
+DEST_TYPE="rclone"
+DEST_TARGET="dropbox:Reports/Drives"
+NOTIFY_TYPE="ntfy"
+NTFY_TOPIC="my\-hard\-to\-guess\-topic"
+.EE
+.SH EXIT STATUS
+Not applicable.
+.SH SEE ALSO
+.BR drivereport (8),
+.BR drivereport\-ctl (8)
+.SH AUTHOR
+Somerled.Design \(em
+.UR https://somerled.design/DriveReport
+Somerled.Design/DriveReport
+.UE

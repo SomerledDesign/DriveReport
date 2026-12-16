@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Somerled.Design
+# DriveReport (Somerled.Design/DriveReport) - default rule for the SABRENT EC-CH2B (ASMedia 174c:55aa or JMicron 152d:0562).
+# For another dock set DOCK_USB_IDS in /etc/drivereport.conf and run: drivereport-ctl install-rule
+# (that writes /etc/udev/rules.d/90-drivereport.rules, which replaces this file).
+ACTION=="add", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", KERNEL=="sd*[!0-9]", SUBSYSTEMS=="usb", ATTRS{idVendor}=="174c", ATTRS{idProduct}=="55aa", RUN+="/usr/lib/drivereport/drivereport-trigger %k"
+ACTION=="add", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", KERNEL=="sd*[!0-9]", SUBSYSTEMS=="usb", ATTRS{idVendor}=="152d", ATTRS{idProduct}=="0562", RUN+="/usr/lib/drivereport/drivereport-trigger %k"

@@ -1,0 +1,12 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Somerled.Design
+# Called by udev (RUN+=) for a disk behind the dock. Must stay fast: it only queues the disk
+# and asks systemd to start the single coordinator. All real work happens in drivereport.service.
+k="$1"
+[ -n "$k" ] || exit 0
+d=/run/drivereport/queue
+mkdir -p "$d"
+printf '%s %s\n' "$(date +%s.%N)" "$DEVPATH" > "$d/$k"
+systemctl --no-block start drivereport.service
+exit 0

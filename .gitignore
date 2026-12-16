@@ -1,0 +1,8 @@
+.stage/
+.man/
+__pycache__/
+*.pyc
+packaging/smoke/pkg/
+packaging/smoke/log-*.txt
+releases/*
+!releases/.gitkeep

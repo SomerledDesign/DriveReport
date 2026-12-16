@@ -1,0 +1,201 @@
+.\" SPDX-License-Identifier: GPL-3.0-or-later
+.\" Copyright (C) 2026 Somerled.Design
+.TH DRIVEREPORT 8 "2026-12-14" "drivereport @VERSION@" "System Administration"
+.SH NAME
+drivereport \- automatic one\-page health reports for disks put in a USB drive dock
+.SH SYNOPSIS
+.B /usr/lib/drivereport/drivereport\-coordinator
+.RB [ \-\-conf
+.IR FILE ]
+.RB [ \-\-set
+.IR KEY = VALUE ]...
+.RB [ \-\-simulate
+.IR FAKE_DIR ]
+.RB [ \-\-check
+.IR DEV ]
+.PP
+.B systemctl start drivereport.service
+.SH DESCRIPTION
+DriveReport turns a USB drive dock (by default a two\-bay SABRENT EC\-CH2B with an ASMedia or JMicron bridge)
+into a hands\-off disk test station.
+Slide a disk in, wait, and a one\-page PDF health report appears; the disk is then spun down and
+detached so it can be pulled out safely.
+Nothing is ever written to a disk in the dock: it is set read\-only, never mounted, partitioned or formatted.
+.SS Trigger
+A udev rule matches only whole SCSI disks
+.RI ( sd* )
+whose USB parent has one of the dock's vendor:product IDs
+.RB ( DOCK_USB_IDS ).
+It runs
+.BR drivereport\-trigger ,
+which only writes a marker to
+.I /run/drivereport/queue/
+and starts
+.B drivereport.service
+without waiting.
+The coordinator then checks every device again: behind USB, dock ID, optional USB port
+.RB ( DOCK_USB_PATHS ),
+not on the deny list, nothing mounted, no holders.
+The host's own disks are never touched.
+.SS Settle window (two\-bay wait)
+The first disk opens a window of
+.B BATCH_WINDOW
+seconds (45) for more disks.
+The window closes early as soon as
+.B BAYS
+disks (2) are present, so a full two\-bay dock starts at once.
+All disks found in the window form one batch.
+.SS Batch
+For each disk: wait
+.B SETTLE
+seconds, set it read\-only
+.RB ( "blockdev \-\-setro" ),
+do one direct read to spin it up, then collect
+.B "smartctl \-x \-\-json"
+(SAT pass\-through first, automatic detection as fallback),
+.B "hdparm \-I"
+and
+.BR lsblk ,
+and render the PDF.
+If a disk drops off the bus (the bays share power) it is awaited for up to
+.B REAPPEAR_WAIT
+seconds, found again by serial number, and retried up to
+.B RETRIES
+times.
+.SS Queue
+A disk that arrives while a batch is running is logged as a mid\-batch hot\-insert, queued, and read
+from scratch after the batch.
+(On a full two\-bay dock this cannot happen; it matters for bigger docks.)
+.SS Eject and the safe\-to\-remove point
+When every disk of the batch has been read, all of them are flushed, spun down
+.RB ( "hdparm \-y" )
+and detached
+.RI ( /sys/block/ sdX /device/delete )
+together.
+Only then are the PDFs moved into
+.I /var/lib/drivereport/reports/
+and
+.I last.json
+written.
+A PDF in
+.I reports/
+therefore means its disk is safe to remove.
+.B EJECT=0
+leaves disks spinning and attached.
+.SS Delivery
+After the safe\-to\-remove point each PDF gets a marker in
+.I /var/lib/drivereport/outbox/
+and
+.B drivereport\-push.service
+is started without waiting, so delivery never delays the eject.
+It copies the PDF to the destination chosen with
+.B "drivereport\-ctl setup"
+(local folder, mounted share, SMB, SSH/rsync, any rclone remote, or e\-mail), never overwriting a file
+that already exists there, and optionally notifies Home Assistant or ntfy.
+Failed deliveries stay in the outbox and are retried by
+.B drivereport\-push.timer
+every 15 minutes.
+.SH OPTIONS
+.TP
+.BI \-\-conf " FILE"
+Read configuration from
+.I FILE
+instead of
+.IR /etc/drivereport.conf .
+.TP
+.BI \-\-set " KEY" = VALUE
+Override one configuration value; may be repeated.
+.TP
+.BI \-\-simulate " FAKE_DIR"
+Test mode: devices are described by JSON files in
+.IR FAKE_DIR ;
+no hardware is touched and every disk action is only logged as SIMULATED.
+.TP
+.BI \-\-check " DEV"
+Print whether
+.I DEV
+would be accepted and why, then exit.
+.SH FILES
+.TP
+.I /etc/drivereport.conf
+Configuration, see
+.BR drivereport.conf (5).
+.TP
+.I /etc/drivereport/
+Secrets (SMB credentials, Home Assistant and ntfy tokens), mode 600.
+.TP
+.I /usr/lib/udev/rules.d/90\-drivereport.rules
+Default udev rule; overridden by
+.I /etc/udev/rules.d/90\-drivereport.rules
+written by
+.BR "drivereport\-ctl install\-rule" .
+.TP
+.I /usr/lib/systemd/system/drivereport.service
+The coordinator (started by udev, exits after
+.B IDLE_EXIT
+idle seconds).
+.TP
+.IR /usr/lib/systemd/system/drivereport\-push.service ", " drivereport\-push.timer
+Delivery and its 15\-minute retry timer.
+.TP
+.I /var/lib/drivereport/reports/
+Finished PDFs,
+.IR YYYY\-MM\-DD _ model _ last4 .pdf .
+.TP
+.I /var/lib/drivereport/raw/
+Raw smartctl JSON for each report.
+.TP
+.I /var/lib/drivereport/outbox/
+Reports waiting for delivery.
+.TP
+.I /var/lib/drivereport/last.json
+Summary of the last batch.
+.TP
+.I /var/lib/drivereport/deny\-local.auto
+This host's own disks, recorded at install; never processed.
+.TP
+.I /var/lib/drivereport/pushed.log
+One line per delivered report.
+.TP
+.I /var/log/drivereport.log
+Log (also in the journal).
+.TP
+.I /usr/lib/drivereport/tests/run\-sim.sh
+Simulated tests; touch no hardware.
+.SH EXAMPLES
+Watch a batch:
+.PP
+.EX
+journalctl \-fu drivereport \-u drivereport\-push
+.EE
+.PP
+Check that a dock disk would be accepted and the boot disk refused:
+.PP
+.EX
+drivereport\-ctl check /dev/sdb
+drivereport\-ctl check /dev/sda
+.EE
+.PP
+Run the simulated tests:
+.PP
+.EX
+/usr/lib/drivereport/tests/run\-sim.sh
+.EE
+.SH EXIT STATUS
+The coordinator exits 0 when idle.
+With
+.BR \-\-check ,
+it exits 0 if the device would be accepted and 1 if not.
+.SH SEE ALSO
+.BR drivereport\-ctl (8),
+.BR drivereport.conf (5),
+.BR smartctl (8),
+.BR hdparm (8),
+.BR udev (7),
+.BR systemd.timer (5),
+.BR rclone (1)
+.SH AUTHOR
+Somerled.Design \(em
+.UR https://somerled.design/DriveReport
+Somerled.Design/DriveReport
+.UE
