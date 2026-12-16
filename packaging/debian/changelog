@@ -1,3 +1,32 @@
+drivereport (1.0.11-1) stable; urgency=medium
+
+  * Verdict: threshold crossings split into failing now vs failed in the past,
+    and temperature (190/194) vs media attributes. Past heat with clean media is
+    Warn, named in the verdict with the peak; overall SMART passed/FAILED is
+    stated explicitly.
+  * Wear and history bullets: load/unload cycles vs a per-family rating table
+    (conservative 300k fallback), Warn at 80% or more; start/stop count, command
+    timeouts, free-fall/G-sense shock history, and an extended self-test
+    recommendation when none are logged.
+  * Temperature peak is the highest of all sources: smartctl/SCT lifetime max,
+    device statistics, SCT history, 194 worst and the Seagate airflow (190)
+    figure. Rated max from the SCT operating limit when sane; the scale label no
+    longer shows a bare "0" or claims "rated" when unknown.
+  * Fix: self-test log is also read from the extended log (Seagate wrongly
+    showed "No self-tests").
+  * Raw (dec) shows smartctl's decode for packed temperature/spin-up raw values.
+  * Transfer mode when the USB bridge gives no current speed: "SATA/300 max",
+    no inline dash. ATA standard deduplicated, revision attached to the newest
+    standard, one line.
+  * New Temperature history card: time per temperature band from the SCT log
+    (recent window, labelled as such) plus lifetime low/high and over-temp
+    figures; "Not recorded by this drive." when the drive keeps no SCT log.
+  * Device statistics card says "Not reported by this drive." when empty.
+  * Compact spacing tier d5 as a last-resort fit, only when d4 still spills to
+    page 2.
+
+ -- Somerled.Design <support@somerled.design>  Wed, 16 Dec 2026 18:45:22 -0500
+
 drivereport (1.0.10-1) stable; urgency=medium
 
   * The report footer now prints the DriveReport version as small, light-grey
