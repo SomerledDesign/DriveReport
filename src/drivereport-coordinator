@@ -412,15 +412,48 @@ class Coordinator:
         if sd: log.warning("SERIAL_DISPLAY=%r is not full or masked; masking", sd); return True
         return self.c.get("MASK_SERIAL", "1") == "1"
 
-    def unique(self, name):
-        # 1.0.9 (owner's decision, 2026-12-15): no -2/-3 suffix. One report per drive per day; a same-day rescan replaces it.
-        return name
+    def _serial_of(self, name):
+        """Serial recorded in the raw JSON saved beside a report of this name (work/ or raw/), or None."""
+        for d in (self.work, self.raw):
+            p = os.path.join(d, name[:-4] + ".json")
+            try:
+                return str(json.load(open(p)).get("serial_number") or "") or None
+            except (OSError, ValueError):
+                continue
+        return None
+
+    def unique(self, name, serial="", bay="", dev="", taken=None):
+        """Report file name. Names end in the serial's last 4 characters, so two different drives of the same model
+        read on the same day normally get different names. If another drive's report (earlier in this batch, or
+        already published today) has the same name, add the bay, then the device name, then the full serial, so one
+        drive's report never overwrites another's. A same-day rescan of the same drive still replaces its own report
+        (1.0.9, owner's decision 2026-12-15: no -2/-3 suffix)."""
+        taken = taken if taken is not None else set()
+        stem = name[:-4]
+        full = re.sub(r"[^A-Za-z0-9]", "", serial or "")
+        cands = [name, "%s_bay%s.pdf" % (stem, bay or "x")]
+        if dev: cands.append("%s_bay%s_%s.pdf" % (stem, bay or "x", slug(dev)))
+        if full: cands.append("%s_%s.pdf" % (stem, full))
+        for c in cands:
+            if c in taken: continue
+            clash = False
+            for d in (self.work, self.reports):
+                if os.path.exists(os.path.join(d, c)):
+                    other = self._serial_of(c)
+                    # unknown owner counts as another drive: never overwrite what cannot be identified
+                    if other is None or (serial and other != serial) or not serial:
+                        clash = True; break
+            if not clash:
+                taken.add(c); return c
+        c = "%s_%s_%s.pdf" % (stem, slug(bay or "x"), slug(dev or full or "dup"))
+        taken.add(c); return c
 
     def run_batch(self, batch, info):
         self.batch_running = True
         self.batch_members = {info[k]["id_serial"] for k in batch}
         t0 = time.time(); results = []; warnings = []
         infos = [info[k] for k in batch]
+        taken = set()   # report names already used in this batch
         for k in batch:
             inf = info[k]; bay = self.bay_of(inf, infos)
             r = {"dev": k, "bay": bay, "serial_last4": last4(inf["serial"]), "ok": False}
@@ -431,7 +464,8 @@ class Coordinator:
                 kern = self.scan_kernel(k2, since, r)
                 if kern: j.setdefault("_drive_station", {})["kernel"] = kern
                 model = j.get("model_name", "drive")
-                name = self.unique("%s_%s_%s.pdf" % (time.strftime("%Y-%m-%d"), slug(model), last4(j.get("serial_number") or inf["serial"])))
+                sn = str(j.get("serial_number") or inf["serial"] or "")
+                name = self.unique("%s_%s_%s.pdf" % (time.strftime("%Y-%m-%d"), slug(model), last4(sn)), sn, bay, k, taken)
                 out = os.path.join(self.work, name)
                 msg = self.render(j, bay, out)
                 st = re.search(r"status (\w+)", msg)
@@ -448,7 +482,8 @@ class Coordinator:
                     kern = self.scan_kernel(r["dev"], since, r)
                     if kern: j["_drive_station"]["kernel"] = kern
                     model = j["model_name"]
-                    name = self.unique("%s_%s_%s.pdf" % (time.strftime("%Y-%m-%d"), slug(model), last4(inf["serial"])))
+                    sn = str(inf.get("serial") or "")
+                    name = self.unique("%s_%s_%s.pdf" % (time.strftime("%Y-%m-%d"), slug(model), last4(sn)), sn, bay, k, taken)
                     self.render(j, bay, os.path.join(self.work, name))
                     r.update(model=model, pdf=name, ok=True)
                     log.info("bay %s: %s rendered (bad: drive could not be read)", bay, name)

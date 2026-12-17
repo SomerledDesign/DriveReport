@@ -12,8 +12,16 @@ FX=$APP/tests/fixtures
 mk() { # name fixture serial lun work [drop_once]
   printf '{"fixture":"%s","id_serial":"%s","usbdev":"2-1","lun":%s,"work_secs":%s,"drop_once":%s}\n' "$FX/$2" "$3" "$4" "$5" "${6:-false}" > "$T/fake/$1.json"; }
 q() { printf '%s fake\n' "$(date +%s.%N)" > "$T/run/queue/$1"; }
-coord() { python3 $APP/drivereport-coordinator --simulate "$T/fake" --set APP_DIR="$APP" --set STATE_DIR="$T/state" --set RUN_DIR="$T/run" \
-  --set LOG_FILE="$T/sim.log" --set BATCH_WINDOW=8 --set SETTLE=1 --set IDLE_EXIT=3 --set REAPPEAR_WAIT=5 "$@" 2>&1; }
+# Fail the whole run if the coordinator crashes (an uncaught exception prints "Traceback") or exits non-zero,
+# even when its output is piped through grep. Each coordinator run appends problems to $T/coord-failures.
+FAILS=0
+coord() { local rc
+  python3 $APP/drivereport-coordinator --simulate "$T/fake" --set APP_DIR="$APP" --set STATE_DIR="$T/state" --set RUN_DIR="$T/run" \
+  --set LOG_FILE="$T/sim.log" --set BATCH_WINDOW=8 --set SETTLE=1 --set IDLE_EXIT=3 --set REAPPEAR_WAIT=5 "$@" 2>&1 | tee "$T/coord.out"
+  rc=${PIPESTATUS[0]}
+  if [ "$rc" != 0 ]; then echo "coordinator exit status $rc" >> "$T/coord-failures"; fi
+  if grep -q 'Traceback' "$T/coord.out" "$T/sim.log" 2>/dev/null; then echo "coordinator traceback" >> "$T/coord-failures"; grep -h -A12 Traceback "$T/coord.out" | tail -3 | sed 's/^/    /'; fi
+}
 reset() { rm -rf "$T/fake" "$T/run" "$T/state"; mkdir -p "$T/fake" "$T/run/queue" "$T/state"; }
 summary() { python3 -c "import json;d=json.load(open('$T/state/last.json'));print('  last.json:',[(b['dev'],b['bay'],b.get('status'),b.get('ejected')) for b in d['batch']],'warnings:',len(d['warnings']))"; ls "$T/state/reports" | sed 's/^/  report: /'; }
 
@@ -169,5 +177,8 @@ echo "=== 21. real HC550 data (22 attributes, 6 device-statistics rows): one pag
 python3 $APP/drive_report.py $FX/wd-hc550-wuh721816ale6l4.json -o "$T/hc550.pdf" --bay A --host sim --html "$T/hc550.html" | sed 's/.*status/  status/'
 python3 $APP/tests/layout-guard.py $APP "$T/hc550.html"
 for fx in hgst-hus724040ala640 samsung-870evo-2tb wd-red-4tb-caution; do python3 $APP/drive_report.py $FX/$fx.json -o "$T/g.pdf" --bay A --host sim --html "$T/g.html" >/dev/null; python3 $APP/tests/layout-guard.py $APP "$T/g.html" | sed "s/^/  $fx:/"; done
+if [ -s "$T/coord-failures" ]; then echo "FAIL: coordinator problems:"; sort "$T/coord-failures" | uniq -c; FAILS=1; fi
+if [ "$FAILS" = 0 ]; then echo "PASS: no coordinator crashes"; fi
 unset DRIVEREPORT_SENDMAIL
 rm -rf "$T"
+exit $FAILS

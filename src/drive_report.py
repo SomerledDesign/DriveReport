@@ -233,7 +233,7 @@ def temp_history(d, stats):
     else:
         life.append("time over operating max: not recorded")
     ovl = g(d, "ata_sct_status", "temperature", "over_limit_count")
-    if isinstance(ovl, int): life.append("%d over-temp event%s (SCT)" % (ovl, "" if ovl == 1 else "s"))
+    if isinstance(ovl, int): life.append("%d over-temp (SCT)" % ovl)
     if spec: life.append("rated max %d °C" % spec)
     th["life"] = life
     th["has_devstat_temp"] = isinstance(ovt, int)

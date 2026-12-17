@@ -7,7 +7,7 @@ After=local-fs.target
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/python3 /usr/lib/drivereport/drivereport-coordinator
+ExecStart=/usr/lib/drivereport/drpython /usr/lib/drivereport/drivereport-coordinator
 Nice=5
 Restart=no
 TimeoutStopSec=120

@@ -21,6 +21,8 @@ postinst)
   # safety for every new install: if DENY_SERIALS is empty, record this host's own (non-USB) disks
   "$LIB/drivereport-ctl" deny-auto --if-empty 2>/dev/null || true
   udevadm control --reload >/dev/null 2>&1 || true
+  # private PDF-engine venv (current WeasyPrint); falls back to the system one if it cannot be built
+  "$LIB/drvenv-setup" || true
   echo "DriveReport installed. Choose where reports go with: drivereport-ctl setup"
   ;;
 *) echo "usage: pkg-setup postinst" >&2; exit 2 ;;

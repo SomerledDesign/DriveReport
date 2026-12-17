@@ -282,6 +282,8 @@ table.thh i.warm{background:#F0BE62}
 table.thh i.hot{background:#EE9A5A}
 table.thh i.vhot{background:#E26A6A}
 .thcard .thlife{font-size:5.8pt;color:#273244;line-height:1.25;margin-top:1.5pt;border-top:0.8pt solid var(--line);padding-top:1.5pt}
+/* 1.0.12: let the bottom-row cards run a few px lower, so the last line stays inside the card on WeasyPrint 62 */
+.trio.quad .card{padding-bottom:9pt}
 </style></head><body class="d{{ density }} v{{ variant }}{% if many %} many{% endif %}">
 {% if variant=='B' %}<div class="rule"></div>{% endif %}
 

@@ -3,7 +3,7 @@
 # Maintainer: Somerled.Design <support@somerled.design>
 # Build from the source tarball:  makepkg -si   (put drivereport-1.0.0.tar.gz next to this file)
 pkgname=drivereport
-pkgver=1.0.11
+pkgver=1.0.12
 pkgrel=1
 pkgdesc="Automatic one-page health reports for disks in a USB dock"
 arch=('any')

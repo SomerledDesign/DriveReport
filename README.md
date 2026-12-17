@@ -22,12 +22,12 @@ Healthy SSD, PASS: [PDF](docs/images/DriveReport-1.0.10-sample-healthy-DEMO0001.
 
 | Distro | Package | Command |
 |---|---|---|
-| Debian 13 / Proxmox VE 9 / Ubuntu 25.04+ | `drivereport_1.0.11-1_all.deb` | `apt install ./drivereport_1.0.11-1_all.deb` |
-| Fedora | `drivereport-1.0.11-1.noarch.rpm` | `dnf install ./drivereport-1.0.11-1.noarch.rpm` |
+| Debian 13 / Proxmox VE 9 / Ubuntu 25.04+ | `drivereport_1.0.12-1_all.deb` | `apt install ./drivereport_1.0.12-1_all.deb` |
+| Fedora | `drivereport-1.0.12-1.noarch.rpm` | `dnf install ./drivereport-1.0.12-1.noarch.rpm` |
 | RHEL / Rocky / Alma 9 | same .rpm | enable EPEL and CRB first (python3-weasyprint and python3-qrcode come from EPEL), then `dnf install ./drivereport-*.rpm` |
 | openSUSE | same .rpm | `zypper install ./drivereport-*.rpm` (dependency names follow Fedora; untested) |
-| Arch Linux | `drivereport-1.0.11-1-any.pkg.tar.zst` | `pacman -U drivereport-1.0.11-1-any.pkg.tar.zst`, or `makepkg -si` with `packaging/arch/PKGBUILD` |
-| anything else with systemd | `drivereport-1.0.11.tar.gz` | `make install PREFIX=/usr` then `/usr/lib/drivereport/pkg-setup postinst` |
+| Arch Linux | `drivereport-1.0.12-1-any.pkg.tar.zst` | `pacman -U drivereport-1.0.12-1-any.pkg.tar.zst`, or `makepkg -si` with `packaging/arch/PKGBUILD` |
+| anything else with systemd | `drivereport-1.0.12.tar.gz` | `make install PREFIX=/usr` then `/usr/lib/drivereport/pkg-setup postinst` |
 
 Needs WeasyPrint 62 or newer, Jinja2, python qrcode, smartmontools, hdparm, util-linux, systemd and udev
 (the packages pull them in). rclone is optional (recommended) for cloud delivery.
@@ -41,6 +41,29 @@ Removing keeps `/etc/drivereport.conf`; `apt purge` removes the configuration an
 Reports in `/var/lib/drivereport/reports` are never removed.
 
 Man pages: `man drivereport`, `man drivereport-ctl`, `man drivereport.conf`.
+
+## PDF engine (WeasyPrint)
+
+DriveReport needs WeasyPrint 62 or newer. Debian 13 / Proxmox VE 9 ship WeasyPrint 62.3, which lays out a few
+full reports slightly differently from current WeasyPrint, so the bottom row can run a few px past its card.
+From 1.0.12 the package therefore keeps a private Python environment for DriveReport only, in
+`/opt/drivereport/venv`, with a current WeasyPrint (68 or newer) plus Jinja2 and qrcode.
+
+- `/usr/lib/drivereport/drvenv-setup` creates or updates it during install and upgrade. It never installs into or
+  changes the system Python. If the venv cannot be built (for example offline), an existing working venv is kept,
+  otherwise DriveReport uses the system WeasyPrint. Set `DRIVEREPORT_NO_VENV=1` before installing to skip it.
+  On Debian without `python3-venv`, pip is bootstrapped inside the venv from https://bootstrap.pypa.io/get-pip.py.
+- The services and `drivereport-ctl` start Python through `/usr/lib/drivereport/drpython`, which uses the venv when
+  it works and `/usr/bin/python3` otherwise. `DRIVEREPORT_PYTHON=/path/to/python` overrides both.
+- Check which engine is in use: `/usr/lib/drivereport/drpython -c 'import weasyprint; print(weasyprint.__version__)'`.
+- `apt purge` removes `/opt/drivereport/venv`.
+
+## Report file names
+
+Reports are named `YYYY-MM-DD_<model>_<last 4 of serial>.pdf`. If another drive's report from the same day already
+has that name (same model and same last 4), the bay is added (`..._bayC.pdf`), then the device name, then the full
+serial, so one drive's report never overwrites another's. A same-day rescan of the same drive still replaces its
+own report.
 
 ## Building
 `make packages` (needs [nFPM](https://nfpm.goreleaser.com)) builds the .deb, .rpm, Arch package and source tarball

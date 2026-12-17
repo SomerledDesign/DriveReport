@@ -18,7 +18,7 @@ MANDIR      = $(PREFIX)/share/man
 DOCDIR      = $(PREFIX)/share/doc/drivereport
 STAGE       = .stage
 
-PROGS   = drivereport-coordinator drivereport-trigger drivereport-ctl drpush.py drsetup.py drive_report.py pkg-setup
+PROGS   = drivereport-coordinator drivereport-trigger drivereport-ctl drpush.py drsetup.py drive_report.py pkg-setup drpython drvenv-setup
 DATA    = drconf.py code128.py report.html.j2
 
 .PHONY: all install uninstall man stage packages tarball test lint clean

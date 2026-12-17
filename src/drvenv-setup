@@ -1,0 +1,47 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Somerled.Design
+# drvenv-setup - create or update DriveReport's private Python venv at /opt/drivereport/venv with a current
+# WeasyPrint (plus Jinja2 and qrcode), used through /usr/lib/drivereport/drpython.
+# Never touches system Python packages. If anything fails (no network, no ensurepip), the existing venv is
+# kept if it works, otherwise DriveReport keeps using the system WeasyPrint. Always exits 0.
+# Skip with DRIVEREPORT_NO_VENV=1. Override the requirements with DRIVEREPORT_VENV_REQS.
+VENV=/opt/drivereport/venv
+REQS=${DRIVEREPORT_VENV_REQS:-"weasyprint>=68 jinja2 qrcode"}
+CHECK='import weasyprint, jinja2, qrcode'
+say() { echo "drivereport venv: $*"; }
+works() { [ -x "$1/bin/python3" ] && "$1/bin/python3" -c "$CHECK" >/dev/null 2>&1; }
+[ "${DRIVEREPORT_NO_VENV:-0}" = 1 ] && { say "skipped (DRIVEREPORT_NO_VENV=1)"; exit 0; }
+command -v python3 >/dev/null 2>&1 || { say "python3 not found; using system Python"; exit 0; }
+mkdir -p /opt/drivereport || exit 0
+TMP=$(mktemp -d /opt/drivereport/.venv-build.XXXXXX) || exit 0
+trap 'rm -rf "$TMP"' EXIT
+NEW="$TMP/venv"
+if ! python3 -m venv "$NEW" >/dev/null 2>&1; then
+  # Debian/Proxmox without python3-venv (no ensurepip): make the venv without pip, then bootstrap pip inside it
+  rm -rf "$NEW"
+  if python3 -m venv --without-pip "$NEW" >/dev/null 2>&1 &&
+     { curl -sSfL --max-time 60 -o "$TMP/get-pip.py" https://bootstrap.pypa.io/get-pip.py 2>/dev/null ||
+       wget -q -T 60 -O "$TMP/get-pip.py" https://bootstrap.pypa.io/get-pip.py 2>/dev/null; } &&
+     "$NEW/bin/python3" "$TMP/get-pip.py" -q >/dev/null 2>&1; then
+    :
+  else
+    rm -rf "$NEW"
+  fi
+fi
+if [ -x "$NEW/bin/python3" ] && "$NEW/bin/python3" -m pip install -q --disable-pip-version-check --upgrade $REQS >/dev/null 2>&1 && works "$NEW"; then
+  OLD=/opt/drivereport/.venv-old.$$
+  [ -e "$VENV" ] && mv "$VENV" "$OLD"
+  if mv "$NEW" "$VENV"; then
+    rm -rf "$OLD"
+    say "ready: WeasyPrint $("$VENV/bin/python3" -c 'import weasyprint; print(weasyprint.__version__)') in $VENV"
+  else
+    [ -e "$OLD" ] && mv "$OLD" "$VENV"
+    say "could not switch to the new venv; keeping the previous setup"
+  fi
+elif works "$VENV"; then
+  say "update failed (offline?); keeping the existing venv, WeasyPrint $("$VENV/bin/python3" -c 'import weasyprint; print(weasyprint.__version__)')"
+else
+  say "not available (offline or venv creation failed); using the system WeasyPrint"
+fi
+exit 0

@@ -81,21 +81,21 @@ status)
   grep -E '^(DOCK_USB_IDS|DOCK_USB_PATHS|BAYS|BATCH_WINDOW|EJECT|HOST|DEST_TYPE|DEST_TARGET|NOTIFY_TYPE)=' "$CONF" || true
   echo "queue: $(ls /run/drivereport/queue 2>/dev/null | tr '\n' ' ')"
   echo "coordinator: $(systemctl is-active drivereport.service 2>/dev/null || true)   retry timer: $(systemctl is-active drivereport-push.timer 2>/dev/null || true)"
-  /usr/bin/python3 "$LIB/drpush.py" --status || true
+  "$LIB/drpython" "$LIB/drpush.py" --status || true
   [ -f "$STATE/last.json" ] && cat "$STATE/last.json" || true ;;
-setup) shift; exec /usr/bin/python3 "$LIB/drsetup.py" "$@" ;;
-push) exec /usr/bin/python3 "$LIB/drpush.py" --flush ;;
-test-push) exec /usr/bin/python3 "$LIB/drpush.py" --test ;;
-test-notify) shift; if [ $# -gt 0 ]; then exec /usr/bin/python3 "$LIB/drpush.py" --test-notify "$*"; else exec /usr/bin/python3 "$LIB/drpush.py" --test-notify; fi ;;
+setup) shift; exec "$LIB/drpython" "$LIB/drsetup.py" "$@" ;;
+push) exec "$LIB/drpython" "$LIB/drpush.py" --flush ;;
+test-push) exec "$LIB/drpython" "$LIB/drpush.py" --test ;;
+test-notify) shift; if [ $# -gt 0 ]; then exec "$LIB/drpython" "$LIB/drpush.py" --test-notify "$*"; else exec "$LIB/drpython" "$LIB/drpush.py" --test-notify; fi ;;
 rclone-token)
   [ -n "${2:-}" ] || { echo "usage: drivereport-ctl rclone-token REMOTE [TYPE]  (token on stdin)" >&2; exit 2; }
-  exec /usr/bin/python3 "$LIB/drsetup.py" --rclone-token "$2" "${3:-dropbox}" ;;
+  exec "$LIB/drpython" "$LIB/drsetup.py" --rclone-token "$2" "${3:-dropbox}" ;;
 render)
   [ $# -ge 3 ] || { echo "usage: drivereport-ctl render FIXTURE.json OUT.pdf" >&2; exit 2; }
-  exec /usr/bin/python3 "$LIB/drive_report.py" "$2" -o "$3" --host "$(h=$(get HOST); [ -n "$h" ] && echo "$h" || uname -n)" --mask-serial --variant B ;;
+  exec "$LIB/drpython" "$LIB/drive_report.py" "$2" -o "$3" --host "$(h=$(get HOST); [ -n "$h" ] && echo "$h" || uname -n)" --mask-serial --variant B ;;
 check)
   [ -n "${2:-}" ] || { echo "usage: drivereport-ctl check /dev/sdX" >&2; exit 2; }
-  exec /usr/bin/python3 "$LIB/drivereport-coordinator" --check "$2" ;;
+  exec "$LIB/drpython" "$LIB/drivereport-coordinator" --check "$2" ;;
 version|--version|-V) echo "drivereport $VERSION" ;;
 help|--help|-h) usage ;;
 *) usage >&2; exit 2 ;;

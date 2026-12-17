@@ -8,7 +8,7 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 /usr/lib/drivereport/drpush.py --flush
+ExecStart=/usr/lib/drivereport/drpython /usr/lib/drivereport/drpush.py --flush
 Nice=10
 TimeoutStartSec=30min
 # exit 1 = something is still waiting in the outbox; the timer retries it

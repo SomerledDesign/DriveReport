@@ -1,3 +1,24 @@
+drivereport (1.0.12-1) stable; urgency=medium
+
+  * PDF engine: install and upgrade create or update a private venv for
+    DriveReport only, /opt/drivereport/venv, with current WeasyPrint (68 or
+    newer) plus Jinja2 and qrcode. Services and drivereport-ctl run Python via
+    the new drpython launcher, which falls back to the system Python and its
+    WeasyPrint when the venv is missing or broken. System Python packages are
+    not changed. Skip with DRIVEREPORT_NO_VENV=1.
+  * Layout on WeasyPrint 62: bottom-row cards get a little more room below, and
+    the Temperature history lifetime line says "N over-temp (SCT)". The Seagate
+    and HGST samples now pass the layout guard on 62.3; the WD Red sample with
+    error-log entries still needs the venv's WeasyPrint.
+  * Fix: two drives of the same model whose serials share the last 4 characters
+    got the same report file name in one batch, and the coordinator stopped with
+    an error while publishing. The second report now gets the bay added
+    (..._bayC.pdf), then the device name, then the full serial. A same-day
+    rescan of the same drive still replaces its own report.
+  * Tests: run-sim.sh fails if the coordinator crashes or exits non-zero.
+
+ -- Somerled.Design <support@somerled.design>  Wed, 16 Dec 2026 19:50:15 -0500
+
 drivereport (1.0.11-1) stable; urgency=medium
 
   * Verdict: threshold crossings split into failing now vs failed in the past,

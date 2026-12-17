@@ -1,0 +1,12 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Somerled.Design
+# drpython - run DriveReport's Python programs with the private PDF-engine venv (/opt/drivereport/venv)
+# when it exists and works; otherwise fall back to the system /usr/bin/python3.
+# DRIVEREPORT_PYTHON=/path/to/python overrides both.
+if [ -n "${DRIVEREPORT_PYTHON:-}" ]; then exec "$DRIVEREPORT_PYTHON" "$@"; fi
+VENV_PY=/opt/drivereport/venv/bin/python3
+if [ -x "$VENV_PY" ] && "$VENV_PY" -c 'import weasyprint, jinja2, qrcode' >/dev/null 2>&1; then
+  exec "$VENV_PY" "$@"
+fi
+exec /usr/bin/python3 "$@"
